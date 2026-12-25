@@ -1,0 +1,88 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/jobs/:jobId",
+      "destination": "/api/jobs?jobId=:jobId"
+    },
+    {
+      "source": "/api/ai-screening/start",
+      "destination": "/api/ai-screening?route=start"
+    },
+    {
+      "source": "/api/ai-screening/on-start",
+      "destination": "/api/ai-screening?route=on-start"
+    },
+    {
+      "source": "/api/ai-screening/webhook",
+      "destination": "/api/ai-screening?route=webhook"
+    },
+    {
+      "source": "/api/ai-screening/usage",
+      "destination": "/api/ai-screening?route=usage"
+    },
+    {
+      "source": "/api/ai-screening/consent",
+      "destination": "/api/ai-screening?route=consent"
+    },
+    {
+      "source": "/api/ai-screening/settings",
+      "destination": "/api/ai-screening?route=settings"
+    },
+    {
+      "source": "/api/ai-screening/process-scheduled",
+      "destination": "/api/ai-screening?route=process-scheduled"
+    },
+    {
+      "source": "/api/ai-screening/prescreen/create",
+      "destination": "/api/ai-screening?route=prescreen-create"
+    },
+    {
+      "source": "/api/ai-screening/public/prescreen/:token",
+      "destination": "/api/ai-screening?route=public-prescreen&id=:token"
+    },
+    {
+      "source": "/api/ai-screening/public/:token/recording",
+      "destination": "/api/ai-screening?route=public-recording&id=:token"
+    },
+    {
+      "source": "/api/ai-screening/public/:token",
+      "destination": "/api/ai-screening?route=public-detail&id=:token"
+    },
+    {
+      "source": "/api/ai-screening/:id/share",
+      "destination": "/api/ai-screening?route=share&id=:id"
+    },
+    {
+      "source": "/api/ai-screening/:id/transcript",
+      "destination": "/api/ai-screening?route=transcript&id=:id"
+    },
+    {
+      "source": "/api/ai-screening/:id/recording",
+      "destination": "/api/ai-screening?route=recording&id=:id"
+    },
+    {
+      "source": "/api/ai-screening/:id/review",
+      "destination": "/api/ai-screening?route=review&id=:id"
+    },
+    {
+      "source": "/api/ai-screening/:id/sync",
+      "destination": "/api/ai-screening?route=sync&id=:id"
+    },
+    {
+      "source": "/api/ai-screening/:id/reschedule",
+      "destination": "/api/ai-screening?route=reschedule&id=:id"
+    },
+    {
+      "source": "/api/ai-screening/:id",
+      "destination": "/api/ai-screening?route=detail&id=:id"
+    },
+    {
+      "source": "/api/candidates/:id/ai-screenings",
+      "destination": "/api/ai-screening?route=candidate-list&id=:id"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

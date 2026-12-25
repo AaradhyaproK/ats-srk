@@ -1,0 +1,233 @@
+import React, { useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { motion, useScroll, useMotionValueEvent, AnimatePresence } from 'framer-motion';
+import { Menu, X, Sun, Moon, LayoutDashboard } from 'lucide-react';
+import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
+import Logo from '../Logo';
+import MagnetButton from './MagnetButton';
+
+const Navbar: React.FC = () => {
+  const { user, userProfile } = useAuth();
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const { scrollY } = useScroll();
+  const { toggleTheme, isDark } = useTheme();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const isHomePage = location.pathname === '/';
+
+  const userDashboardPath = userProfile?.role === 'admin' ? '/admin' : '/recruiter/jobs';
+
+  useMotionValueEvent(scrollY, "change", (latest) => {
+    setIsScrolled(latest > 50);
+  });
+
+  const navLinks = [
+    { name: "Jobs", href: "/jobs", isRoute: true },
+    { name: "Features", href: "#features" },
+    { name: "How it Works", href: "#process" },
+    { name: "Pricing", href: "/pricing", isRoute: true },
+    { name: "FAQ", href: "#faq" },
+    { name: "Blogs", href: "/blogs", isRoute: true },
+    { name: "Career Hub", href: "/career-hub", isRoute: true },
+  ];
+
+  const handleScroll = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    e.preventDefault();
+    setIsMobileMenuOpen(false);
+
+    if (isHomePage) {
+      const targetId = href.replace('#', '');
+      const element = document.getElementById(targetId);
+      if (element) {
+        const offset = 80; // Navbar height adjustment
+        const elementPosition = element.getBoundingClientRect().top;
+        const offsetPosition = elementPosition + window.scrollY - offset;
+        window.scrollTo({ top: offsetPosition, behavior: 'smooth' });
+      }
+    } else {
+      navigate(`/${href}`);
+    }
+  };
+
+  return (
+    <>
+      <motion.nav
+        className={`fixed top-0 inset-x-0 z-50 flex justify-center transition-all duration-500 ${isScrolled ? 'pt-2 px-4 md:px-6' : 'pt-4 md:pt-6 px-4 md:px-6'}`}
+        initial={{ y: -100, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.8 }}
+      >
+        <div
+          className={`
+            relative flex items-center justify-between rounded-full transition-all duration-500 border
+            ${isScrolled
+              ? isDark
+                ? 'w-full max-w-[90%] md:max-w-6xl py-2 px-4 md:px-6 bg-black/80 backdrop-blur-md border-white/10 shadow-2xl shadow-indigo-500/10'
+                : 'w-full max-w-[90%] md:max-w-6xl py-2 px-4 md:px-6 bg-white/80 backdrop-blur-md border-slate-200 shadow-xl shadow-slate-200/50'
+              : 'w-full max-w-7xl py-3 px-4 md:px-6 bg-transparent border-transparent'
+            }
+          `}
+        >
+          {/* Logo */}
+          <Link to="/" className="flex items-center shrink-0">
+            <Logo className={`transition-all duration-500 object-contain ${isScrolled ? 'h-7 md:h-8 w-auto' : 'h-8 md:h-9 w-auto'}`} isDark={isDark} />
+          </Link>
+
+          {/* Desktop Links */}
+          <div className="hidden lg:flex items-center gap-4 xl:gap-8 absolute left-1/2 -translate-x-1/2">
+            {navLinks.map((link) => (
+              link.isRoute ? (
+                <Link
+                  key={link.name}
+                  to={link.href}
+                  className={`text-[13px] xl:text-sm font-medium transition-colors whitespace-nowrap ${isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  {link.name}
+                </Link>
+              ) : (
+                <a
+                  key={link.name}
+                  href={isHomePage ? link.href : `/${link.href}`}
+                  onClick={(e) => handleScroll(e, link.href)}
+                  className={`text-[13px] xl:text-sm font-medium transition-colors whitespace-nowrap ${isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}
+                >
+                  {link.name}
+                </a>
+              )
+            ))}
+          </div>
+
+          {/* CTAs */}
+          <div className="hidden lg:flex items-center gap-4">
+            {/* Theme Toggle - only for guest visitors */}
+            {!user && (
+              <button
+                onClick={toggleTheme}
+                className={`p-2 rounded-full transition-all duration-300 ${isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 text-yellow-400'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                aria-label="Toggle theme"
+              >
+                <motion.div
+                  initial={false}
+                  animate={{ rotate: isDark ? 0 : 180, scale: [1, 0.8, 1] }}
+                  transition={{ duration: 0.3 }}
+                >
+                  {isDark ? <Sun size={18} /> : <Moon size={18} />}
+                </motion.div>
+              </button>
+            )}
+            {user ? (
+              <Link to={userDashboardPath}>
+                <MagnetButton variant="primary" className="!px-4 !py-2 !text-sm flex items-center gap-1.5">
+                  <LayoutDashboard size={15} />
+                  <span>Dashboard</span>
+                </MagnetButton>
+              </Link>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <Link to="/auth" className={`text-sm font-medium px-2 py-1 ${isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'}`}>Log in</Link>
+                <Link
+                  to="/book-demo"
+                  className="inline-flex h-9 items-center gap-1.5 px-4 rounded-full bg-[#111215] hover:bg-black text-white text-xs font-bold transition-all shadow-xs cursor-pointer group"
+                >
+                  <span>Book Demo</span>
+                  <span className="text-[#D4F82C] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform">↗</span>
+                </Link>
+              </div>
+            )}
+          </div>
+
+          {/* Mobile Menu Toggle */}
+          <div className="lg:hidden flex items-center gap-2">
+            {/* Mobile Theme Toggle - only for guest visitors */}
+            {!user && (
+              <button
+                onClick={toggleTheme}
+                className={`p-2 rounded-full transition-all duration-300 ${isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 text-yellow-400'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  }`}
+                aria-label="Toggle theme"
+              >
+                {isDark ? <Sun size={18} /> : <Moon size={18} />}
+              </button>
+            )}
+            <button
+              className={`p-1 ${isDark ? 'text-white' : 'text-slate-900'}`}
+              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+            >
+              {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
+            </button>
+          </div>
+        </div>
+      </motion.nav>
+
+      {/* Mobile Menu Overlay */}
+      <AnimatePresence>
+      {isMobileMenuOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -20 }}
+          className={`fixed inset-0 z-40 pt-24 px-6 lg:hidden ${isDark ? 'bg-slate-950/95' : 'bg-white/95 backdrop-blur-md'}`}
+        >
+          <div className="flex flex-col gap-6">
+            {navLinks.map((link) => (
+              link.isRoute ? (
+                <Link
+                  key={link.name}
+                  to={link.href}
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className={`text-2xl font-display font-semibold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}
+                >
+                  {link.name}
+                </Link>
+              ) : (
+                <a
+                  key={link.name}
+                  href={isHomePage ? link.href : `/${link.href}`}
+                  onClick={(e) => handleScroll(e, link.href)}
+                  className={`text-2xl font-display font-semibold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}
+                >
+                  {link.name}
+                </a>
+              )
+            ))}
+            <div className={`h-px my-4 ${isDark ? 'bg-slate-800' : 'bg-slate-200'}`} />
+            {user ? (
+              <Link to={userDashboardPath} onClick={() => setIsMobileMenuOpen(false)}>
+                <MagnetButton variant="primary" className="w-full justify-center py-3 flex items-center gap-2">
+                  <LayoutDashboard size={18} />
+                  <span>Go to Dashboard</span>
+                </MagnetButton>
+              </Link>
+            ) : (
+              <div className="space-y-3">
+                <Link
+                  to="/book-demo"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="w-full py-3.5 px-4 rounded-full bg-[#111215] text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm text-center"
+                >
+                  <span>Book Demo & 30-Day Free Trial</span>
+                  <span className="text-[#D4F82C]">↗</span>
+                </Link>
+                <div className="flex items-center justify-center gap-4 pt-1">
+                  <Link to="/auth" onClick={() => setIsMobileMenuOpen(false)} className={`text-sm font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Log in</Link>
+                  <span className="text-slate-400">•</span>
+                  <Link to="/book-demo" onClick={() => setIsMobileMenuOpen(false)} className="text-sm font-bold text-[#8FB305]">Start Free Trial</Link>
+                </div>
+              </div>
+            )}
+          </div>
+        </motion.div>
+      )}
+      </AnimatePresence>
+    </>
+  );
+};
+
+export default Navbar;
