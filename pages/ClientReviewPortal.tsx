@@ -58,6 +58,7 @@ import {
 import HireXLogo, { HireXMark } from '../components/HireXLogo';
 import { MorphResumeModal } from '../components/MorphResumeModal';
 import { useTheme } from '../context/ThemeContext';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 
 interface ShortlistedCandidate {
   id: string;
@@ -106,6 +107,7 @@ interface ClientShortlistData {
 export default function ClientReviewPortal() {
   const { shareId } = useParams<{ shareId: string }>();
   const { isDark } = useTheme();
+  const { isTrialActive, loading: trialLoading } = useFreeTrial();
 
   const [loading, setLoading] = useState(true);
   const [shortlist, setShortlist] = useState<ClientShortlistData | null>(null);
@@ -507,6 +509,23 @@ export default function ClientReviewPortal() {
     }
     return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
   };
+
+  // Render Trial Ended State
+  if (!trialLoading && !isTrialActive) {
+    return (
+      <div className="min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] flex flex-col items-center justify-center p-4 text-center text-[#111215] dark:text-[#F8F9F5]">
+        <div className="max-w-md w-full rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-8 shadow-sm space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <h3 className="font-bold text-lg">Client Review Link Unavailable</h3>
+          <p className="text-xs text-[#575A51] dark:text-neutral-400 leading-relaxed">
+            The Client Review Portal is included only during the 1-month Free Trial, which has ended. Please contact your recruitment partner directly for candidate profiles.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   // Render Loading State
   if (loading) {

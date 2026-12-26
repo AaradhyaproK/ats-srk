@@ -1598,15 +1598,6 @@ const RecruiterAllJobs: React.FC = () => {
             }
           }
 
-          // 3. Sync delete with REST API
-          try {
-            await fetch(`/api/jobs?id=${encodeURIComponent(jobId)}`, {
-              method: 'DELETE'
-            });
-          } catch (apiErr) {
-            console.warn("API delete note:", apiErr);
-          }
-
           messageBox.showSuccess(`Job "${title}" deleted successfully.`);
         } catch (err) {
           console.error("Failed to delete job", err);
@@ -1688,23 +1679,6 @@ const RecruiterAllJobs: React.FC = () => {
             } catch (subErr) {
               console.warn('[handleToggleJobStatus] Secondary sync warning:', subErr);
             }
-          }
-
-          // 3. Make sure it also syncs with the API endpoint (/api/jobs)
-          try {
-            await fetch('/api/jobs', {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                id: job.id,
-                jobNo: job.jobNo || job.id,
-                status: newStatus,
-                isActive: newIsActive,
-                action: newIsActive ? 'activate' : 'deactivate'
-              })
-            });
-          } catch (apiErr) {
-            console.warn('[handleToggleJobStatus] API sync note:', apiErr);
           }
 
           messageBox.showSuccess(`Job "${job.title}" has been successfully ${actionLabel}!`);

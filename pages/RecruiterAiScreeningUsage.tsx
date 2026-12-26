@@ -338,12 +338,13 @@ export const RecruiterAiScreeningUsage: React.FC = () => {
     };
   }, [usageCacheKey]);
 
-  // Auto-poll every 3 seconds whenever any recent call is in-flight or awaiting analytics/recording sync
+  // Auto-poll every 8 seconds whenever any recent call is in-flight (skips hidden tabs)
   useEffect(() => {
     if (pendingCallsCount === 0) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadUsage({ silent: true });
-    }, 3000);
+    }, 8000);
     return () => window.clearInterval(timer);
   }, [pendingCallsCount]);
 

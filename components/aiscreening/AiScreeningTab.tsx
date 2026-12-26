@@ -175,6 +175,7 @@ export const AiScreeningTab: React.FC<AiScreeningTabProps> = ({
     if (!isPending) return;
 
     const timer = window.setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await getAiScreening(activeScreening.id, false);
         setScreenings((prev) =>
@@ -183,7 +184,7 @@ export const AiScreeningTab: React.FC<AiScreeningTabProps> = ({
       } catch {
         // Ignore transient poll errors
       }
-    }, 5000);
+    }, 8000);
 
     return () => window.clearInterval(timer);
   }, [activeScreening?.id, activeScreening?.call_status, activeScreening?.recording_status]);

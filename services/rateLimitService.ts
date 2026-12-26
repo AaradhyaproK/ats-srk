@@ -3,6 +3,7 @@ import {
   doc,
   DocumentData,
   DocumentReference,
+  getCountFromServer,
   getDoc,
   getDocs,
   runTransaction,
@@ -99,53 +100,81 @@ export const getCandidateRateLimitReachedMessage = (resource: RateLimitResource)
   return `This ${activity} cannot be conducted because the hiring team's ${activity} limit has been reached. Please contact the hiring team for assistance.`;
 };
 
-export const loadCompanyRawUsage = async (): Promise<CompanyRateLimitUsage> => {
-  let interviewsSnapshot;
-  let testsSnapshot;
-  let submissionsSnapshot;
-  try {
-    [interviewsSnapshot, testsSnapshot, submissionsSnapshot] = await Promise.all([
-      getDocs(collection(db, 'interviews')),
-      getDocs(collection(db, 'tests')),
-      getDocs(collection(db, 'testSubmissions')),
-    ]);
-  } catch (error: any) {
-    if (error?.code === 'permission-denied') {
-      throw new Error('Firestore denied access to interviews or assessment submissions while calculating company usage.');
-    }
-    throw error;
+let cachedUsage: { data: CompanyRateLimitUsage; expiresAt: number } | null = null;
+let inFlightUsagePromise: Promise<CompanyRateLimitUsage> | null = null;
+const USAGE_CACHE_TTL_MS = 60_000;
+
+export const loadCompanyRawUsage = async (forceRefresh = false): Promise<CompanyRateLimitUsage> => {
+  if (!forceRefresh && cachedUsage && Date.now() < cachedUsage.expiresAt) {
+    return cachedUsage.data;
+  }
+  if (!forceRefresh && inFlightUsagePromise) {
+    return inFlightUsagePromise;
   }
 
-  let interviews = 0;
-  const batchSize = 20;
-  for (let start = 0; start < interviewsSnapshot.docs.length; start += batchSize) {
-    const interviewBatch = interviewsSnapshot.docs.slice(start, start + batchSize);
+  inFlightUsagePromise = (async () => {
+    let interviewsSnapshot;
+    let testsSnapshot;
+    let submissionsSnapshot;
     try {
-      const attemptSnapshots = await Promise.all(
-        interviewBatch.map(interview => getDocs(collection(db, 'interviews', interview.id, 'attempts')))
-      );
-      interviews += attemptSnapshots.reduce((total, snapshot) => total + snapshot.size, 0);
+      [interviewsSnapshot, testsSnapshot, submissionsSnapshot] = await Promise.all([
+        getDocs(collection(db, 'interviews')),
+        getDocs(collection(db, 'tests')),
+        getDocs(collection(db, 'testSubmissions')),
+      ]);
     } catch (error: any) {
       if (error?.code === 'permission-denied') {
-        throw new Error('Firestore denied access to candidate interview attempts while calculating company usage.');
+        throw new Error('Firestore denied access to interviews or assessment submissions while calculating company usage.');
       }
       throw error;
     }
+
+    let interviews = 0;
+    const batchSize = 20;
+    for (let start = 0; start < interviewsSnapshot.docs.length; start += batchSize) {
+      const interviewBatch = interviewsSnapshot.docs.slice(start, start + batchSize);
+      try {
+        const countSnapshots = await Promise.all(
+          interviewBatch.map(interview => getCountFromServer(collection(db, 'interviews', interview.id, 'attempts')))
+        );
+        interviews += countSnapshots.reduce((total, snapshot) => total + (snapshot.data().count || 0), 0);
+      } catch (error: any) {
+        if (error?.code === 'permission-denied') {
+          throw new Error('Firestore denied access to candidate interview attempts while calculating company usage.');
+        }
+        throw error;
+      }
+    }
+
+    const testsById = new Map(testsSnapshot.docs.map(test => [test.id, test.data()]));
+    let assessments = 0;
+    let codingAssessments = 0;
+
+    submissionsSnapshot.docs.forEach(submission => {
+      const data = submission.data();
+      const testData = testsById.get(data.testId) as Record<string, any> | undefined;
+      const type = data.type || testData?.type || data.testType || testData?.testType;
+      if (type === 'coding' || (Array.isArray(data.codingResults) && data.codingResults.length > 0)) {
+        codingAssessments += 1;
+      } else {
+        assessments += 1;
+      }
+    });
+
+    const result: CompanyRateLimitUsage = {
+      interviews,
+      assessments,
+      codingAssessments,
+    };
+    cachedUsage = { data: result, expiresAt: Date.now() + USAGE_CACHE_TTL_MS };
+    return result;
+  })();
+
+  try {
+    return await inFlightUsagePromise;
+  } finally {
+    inFlightUsagePromise = null;
   }
-
-  const testsById = new Map(testsSnapshot.docs.map(test => [test.id, test.data()]));
-  let assessments = 0;
-  let codingAssessments = 0;
-
-  submissionsSnapshot.docs.forEach(submission => {
-    const data = submission.data();
-    const testData = testsById.get(data.testId) as Record<string, any> | undefined;
-    const type = data.type || testData?.type;
-    if (type === 'coding') codingAssessments += 1;
-    else assessments += 1;
-  });
-
-  return { interviews, assessments, codingAssessments };
 };
 
 export const loadCompanyRateLimitStatus = async (): Promise<CompanyRateLimitStatus> => {

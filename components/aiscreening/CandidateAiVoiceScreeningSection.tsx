@@ -176,14 +176,15 @@ export const CandidateAiVoiceScreeningSection: React.FC<CandidateAiVoiceScreenin
     loadScreenings();
   }, [loadScreenings]);
 
-  // Live poll every 3s whenever a call is active or recording is still processing
+  // Live poll every 8s whenever a call is active or recording is still processing (skips hidden tabs)
   useEffect(() => {
     const hasPending = screenings.some((s) => isPendingScreeningCall(s));
     if (!hasPending) return;
 
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       loadScreenings(true);
-    }, 3000);
+    }, 8000);
 
     return () => window.clearInterval(timer);
   }, [screenings, loadScreenings]);

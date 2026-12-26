@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useLayoutEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import gsap from 'gsap';
-import { collection, query, where, doc, deleteDoc, setDoc, serverTimestamp, updateDoc, orderBy, onSnapshot, collectionGroup } from 'firebase/firestore';
+import { collection, query, where, doc, deleteDoc, setDoc, serverTimestamp, updateDoc, orderBy, onSnapshot, collectionGroup, limit } from 'firebase/firestore';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import { db, auth } from '../services/firebase';
@@ -77,33 +77,30 @@ const AdminDashboard: React.FC = () => {
       setRequests(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.warn('recruiterRequests listener error:', err.message));
 
-    // 2. Users
-    const qUsers = query(collection(db, 'users'));
+    // 2. Users (capped to keep within Spark free plan)
+    const qUsers = query(collection(db, 'users'), limit(250));
     const unsubUsers = onSnapshot(qUsers, (snap) => {
       setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.warn('users listener error:', err.message));
 
-    // 3. Posted Interviews (fetched instead of legacy jobs)
-    const qJobs = query(collection(db, 'interviews'), orderBy('createdAt', 'desc'));
-    const unsubJobs = onSnapshot(qJobs, (snap) => {
-      setJobs(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('interviews listener error:', err.message));
-
-    // 4. Transactions
-    const qTransactions = query(collection(db, 'transactions'), orderBy('createdAt', 'desc'));
-    const unsubTransactions = onSnapshot(qTransactions, (snap) => {
-      setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('transactions listener error:', err.message));
-
-    // 5. Interviews - Real-time tracking
-    const qInterviews = query(collection(db, 'interviews'), orderBy('createdAt', 'desc'));
+    // 3. Interviews & Posted Jobs (single shared listener to avoid duplicate reads)
+    const qInterviews = query(collection(db, 'interviews'), orderBy('createdAt', 'desc'), limit(250));
     const unsubInterviews = onSnapshot(qInterviews, (snap) => {
-      setInterviews(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-      setLoading(false); // Initial load done when interviews load
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      setJobs(list);
+      setInterviews(list);
+      setLoading(false);
     }, (err) => {
       console.warn('interviews real-time listener error:', err.message);
       setLoading(false);
     });
+    const unsubJobs = () => {};
+
+    // 4. Transactions
+    const qTransactions = query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(250));
+    const unsubTransactions = onSnapshot(qTransactions, (snap) => {
+      setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, (err) => console.warn('transactions listener error:', err.message));
 
     // 6. Admin Profile - Real-time
     let unsubAdmin = () => { };
@@ -141,19 +138,19 @@ const AdminDashboard: React.FC = () => {
     }
 
     // 7. Contact Submissions
-    const qContact = query(collection(db, 'contactSubmissions'), orderBy('createdAt', 'desc'));
+    const qContact = query(collection(db, 'contactSubmissions'), orderBy('createdAt', 'desc'), limit(200));
     const unsubContact = onSnapshot(qContact, (snap) => {
       setContactSubmissions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.warn('contactSubmissions listener error:', err.message));
 
     // 8. Bug Reports
-    const qBugs = query(collection(db, 'bugReports'), orderBy('createdAt', 'desc'));
+    const qBugs = query(collection(db, 'bugReports'), orderBy('createdAt', 'desc'), limit(200));
     const unsubBugs = onSnapshot(qBugs, (snap) => {
       setBugReports(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.warn('bugReports listener error:', err.message));
 
     // 9. All Reviews
-    const qReviews = query(collection(db, 'reviews'), orderBy('createdAt', 'desc'));
+    const qReviews = query(collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(200));
     const unsubReviews = onSnapshot(qReviews, (snap) => {
       setAllReviews(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.warn('reviews listener error:', err.message));
@@ -165,7 +162,7 @@ const AdminDashboard: React.FC = () => {
       }
     }, (err) => console.warn('pricing listener error:', err.message));
 
-    const qConsents = query(collection(db, 'candidateConsents'), orderBy('createdAt', 'desc'));
+    const qConsents = query(collection(db, 'candidateConsents'), orderBy('createdAt', 'desc'), limit(200));
     const unsubConsents = onSnapshot(qConsents, (snap) => {
       setCandidateConsents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (error) => {
@@ -980,7 +977,7 @@ const AdminDashboard: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Controls access to <strong>Automated Emails &amp; WhatsApp (Baileys API)</strong>, <strong>Resume Match Score</strong>, <strong>AI JD Ingestion</strong> (Smart Parse / File / Paste / Web Link), and <strong>Assessments</strong>.
+                    Controls access to <strong>Automated Emails &amp; WhatsApp (Baileys API)</strong>, <strong>Resume Match Score</strong>, <strong>AI JD Ingestion</strong> (Smart Parse / File / Paste / Web Link), <strong>Assessments</strong>, and <strong>Client Review Link</strong>.
                     {isTrialActive && trialState.trialEndsAt ? (
                       <> Ends on <strong>{new Date(trialState.trialEndsAt).toLocaleDateString()}</strong>.</>
                     ) : (

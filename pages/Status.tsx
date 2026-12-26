@@ -152,8 +152,11 @@ const StatusPage: React.FC = () => {
   useEffect(() => {
     document.title = 'System Status | InterviewXpert';
     runChecks();
-    // Auto-refresh every 60s
-    const interval = setInterval(runChecks, 60000);
+    // Auto-refresh every 5 minutes only when tab is visible to minimize serverless requests
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      runChecks();
+    }, 300000);
     return () => clearInterval(interval);
   }, [runChecks]);
 

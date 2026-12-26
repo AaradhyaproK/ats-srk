@@ -2276,9 +2276,8 @@ export default function HotLeads() {
         </div>
       </section>
 
-      {/* ── Unique Client Review Link for Selected Job ── */}
-      {/* ── Unique Client Review Link for Selected Job ── */}
-      {selectedJobId !== 'all' && activeJobShortlist && (
+      {/* ── Unique Client Review Link for Selected Job (Free Trial Only) ── */}
+      {isTrialActive && selectedJobId !== 'all' && activeJobShortlist && (
         <div className="px-4 pt-4 sm:px-6 lg:px-8">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 py-3 sm:px-5 sm:py-4 rounded-2xl border border-[#E4E7DC] bg-white shadow-xs">
             <div className="flex items-center gap-3.5 min-w-0">
@@ -2671,7 +2670,8 @@ export default function HotLeads() {
                               <span>Mask Resume</span>
                             </button>
 
-                            {/* Copy Job Client Portal Link */}
+                            {/* Copy Job Client Portal Link (Free Trial Only) */}
+                            {isTrialActive && (
                             <button
                               type="button"
                               onClick={() => handleCopyJobClientLink(lead.jobId)}
@@ -2681,6 +2681,7 @@ export default function HotLeads() {
                               <Share2 className="size-3 text-blue-500 shrink-0" />
                               <span className="hidden xl:inline">Link</span>
                             </button>
+                            )}
 
                             {/* View Details & Resume Modal Button */}
                             <button
@@ -3145,6 +3146,7 @@ export default function HotLeads() {
                   <span>Masked Resume</span>
                 </button>
 
+                {isTrialActive && (
                 <button
                   type="button"
                   onClick={() => {
@@ -3158,6 +3160,7 @@ export default function HotLeads() {
                   <Share2 size={12} className="text-blue-500 shrink-0" />
                   <span>Copy Client Link</span>
                 </button>
+                )}
 
                 {selectedCandidateDetail.resumeUrl && (
                   <a

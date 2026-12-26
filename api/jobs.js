@@ -182,6 +182,7 @@ export default async function handler(req, res) {
 
   // ── 1. GET: List All Jobs or Fetch Single Job ──
   if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=60');
     try {
       // Single Job Fetch
       if (targetId || targetJobNo) {

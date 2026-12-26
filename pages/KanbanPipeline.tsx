@@ -1363,8 +1363,8 @@ export default function KanbanPipeline() {
         </div>
       </section>
 
-      {/* ── 4. Unique Client Review Link for Selected Job ── */}
-      {selectedJobId && clientShortlistUrl && (
+      {/* ── 4. Unique Client Review Link for Selected Job (Free Trial Only) ── */}
+      {isTrialActive && selectedJobId && clientShortlistUrl && (
         <section className="px-4 pt-4 sm:px-6 lg:px-8">
           <div className="rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3.5">
             <div className="flex items-center gap-3.5 min-w-0">
@@ -1504,8 +1504,8 @@ export default function KanbanPipeline() {
                       </div>
                     </div>
 
-                    {/* Shortlist Sync Highlight Callout for 'Shortlisted' Column */}
-                    {stage.key === 'Shortlisted' && (
+                    {/* Shortlist Sync Highlight Callout for 'Shortlisted' Column (Free Trial Only) */}
+                    {isTrialActive && stage.key === 'Shortlisted' && (
                       <div className="mb-3 p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-800 font-semibold flex items-center justify-between gap-1 shadow-2xs">
                         <span className="flex items-center gap-1.5 truncate">
                           <Sparkles size={12} className="text-emerald-600 shrink-0" />

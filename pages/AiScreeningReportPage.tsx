@@ -574,13 +574,14 @@ const AiScreeningReportPage: React.FC<AiScreeningReportPageProps> = ({ sharedMod
     if (!isPending) return;
 
     const timer = window.setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await getAiScreening(screening.id, false);
         if (res?.screening) setScreening(res.screening);
       } catch {
         // Ignore transient poll errors
       }
-    }, 3000);
+    }, 8000);
     return () => window.clearInterval(timer);
   }, [
     isSharedView,
