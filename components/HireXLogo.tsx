@@ -17,13 +17,13 @@ export const HireXMark: React.FC<{ size?: number; className?: string; isDark?: b
 }) => {
   return (
     <img
-      src="/logo-theme-lime-squircle.png"
-      alt="InterviewXpert"
+      src="/srk-logo.png"
+      alt="SRK Multiservices"
       width={size}
       height={size}
       decoding="async"
-      style={{ width: size, height: size }}
-      className={`shrink-0 object-contain rounded-xl transition-transform duration-200 hover:scale-105 select-none ${className}`}
+      style={{ height: size, width: 'auto' }}
+      className={`shrink-0 object-contain transition-transform duration-200 hover:scale-105 select-none ${isDark ? 'brightness-110' : ''} ${className}`}
     />
   );
 };
@@ -37,46 +37,23 @@ export const HireXLogo: React.FC<HireXLogoProps> = ({
   isDark,
 }) => {
   const sizeMap = {
-    sm: { icon: 26, text: 'text-base' },
-    md: { icon: 34, text: 'text-xl' },
-    lg: { icon: 44, text: 'text-2xl' },
-    xl: { icon: 56, text: 'text-4xl' },
+    sm: { icon: 24, sub: 'text-[8px]' },
+    md: { icon: 30, sub: 'text-[9px]' },
+    lg: { icon: 38, sub: 'text-[10px]' },
+    xl: { icon: 46, sub: 'text-[11px]' },
   };
 
   const currentSize = sizeMap[size];
 
-  // High-contrast, beautifully legible color tokens for "InterviewXpert" wordmark
-  const getWordmarkClasses = () => {
-    if (isDark === true) {
-      return {
-        brandPrefix: 'text-white',
-        brandSuffix: 'text-[#D4F82C]',
-      };
-    }
-    if (isDark === false) {
-      return {
-        brandPrefix: 'text-[#111215]',
-        brandSuffix: 'text-[#8FB305]',
-      };
-    }
-    // Adaptive mode when isDark is not explicitly passed
-    return {
-      brandPrefix: 'text-[#111215] dark:text-white',
-      brandSuffix: 'text-[#8FB305] dark:text-[#D4F82C]',
-    };
-  };
-
-  const { brandPrefix, brandSuffix } = getWordmarkClasses();
-
   const content = (
-    <div className={`inline-flex items-center gap-2.5 select-none ${className}`}>
-      {/* Brand Icon Badge */}
+    <div className={`inline-flex flex-col items-start justify-center leading-none select-none ${className}`}>
+      {/* SRK Multiservices Logo */}
       <HireXMark size={currentSize.icon} isDark={isDark} />
 
-      {/* Brand Typographic Wordmark */}
+      {/* Minimal subtle "Powered by SNAB" below logo */}
       {variant === 'full' && (
-        <span className={`font-black tracking-tight ${currentSize.text} ${brandPrefix}`}>
-          Interview<span className={brandSuffix}>Xpert</span>
+        <span className={`mt-1 tracking-[0.08em] uppercase font-medium text-[#73766C] dark:text-neutral-400 whitespace-nowrap ${currentSize.sub}`}>
+          Powered by <span className="font-semibold text-[#111215]/75 dark:text-white/80">SNAB</span>
         </span>
       )}
     </div>

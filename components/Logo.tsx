@@ -8,12 +8,12 @@ interface LogoProps {
     style?: React.CSSProperties;
 }
 
-const lightLogoSrc = '/logo-theme-lime-squircle.png';
-const darkLogoSrc = '/logo-theme-lime-squircle.png';
+const lightLogoSrc = '/srk-logo.png';
+const darkLogoSrc = '/srk-logo.png';
 
 const Logo: React.FC<LogoProps> = ({
     className = '',
-    alt = 'InterviewXpert',
+    alt = 'SRK Multiservices',
     isDark: explicitIsDark,
     style
 }) => {

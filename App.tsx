@@ -181,7 +181,11 @@ const App: React.FC = () => {
               <ErrorBoundary>
                 <Routes>
             {/* Public Routes (No Layout) */}
-            <Route path="/" element={<LandingPage />} />
+            <Route path="/" element={
+              <ThemeProvider>
+                <ActiveJobsPage />
+              </ThemeProvider>
+            } />
             <Route path="landing" element={<LandingPage />} />
             <Route path="auth" element={<AuthPage />} />
             <Route path="login" element={<AuthPage />} />

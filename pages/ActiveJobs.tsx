@@ -493,62 +493,41 @@ const ActiveJobsPage: React.FC = () => {
       <header className="sticky top-0 z-[100] bg-[#F8F9F5]/90 backdrop-blur-md border-b border-[#E4E7DC] transition-all">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-18 flex items-center justify-between">
           
-          {/* Logo & Product Badge */}
+          {/* Logo */}
           <div className="flex items-center gap-3 shrink-0">
             <Link to="/" className="group inline-flex items-center shrink-0">
               <HireXLogo size="md" variant="full" isDark={false} />
             </Link>
-            <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#111215]/5 border border-[#E4E7DC] text-[10px] font-medium text-[#73766C] shrink-0">
-              <span>by</span>
-              <a
-                href="https://snab.co.in"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-bold text-[#111215] hover:text-[#8FB305] transition-colors"
-              >
-                SNAB
-              </a>
-            </div>
           </div>
 
-          {/* Centered Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-6 xl:gap-8 text-xs xl:text-[13px] font-semibold text-[#575A51] shrink-0">
-            <Link to="/#pipeline" className="hover:text-[#111215] transition-colors whitespace-nowrap shrink-0">
-              Pipeline
-            </Link>
-            <Link to="/#resume-matching" className="hover:text-[#111215] transition-colors whitespace-nowrap shrink-0">
-              AI Matching
-            </Link>
-            <Link to="/#client-portal" className="hover:text-[#111215] transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0">
-              <span>Client Portal</span>
-              <span className="size-1.5 rounded-full bg-[#8FB305] animate-pulse"></span>
-            </Link>
-            <Link to="/pricing" className="hover:text-[#111215] transition-colors whitespace-nowrap shrink-0">
-              Pricing
-            </Link>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#111215] text-white text-xs font-bold shadow-2xs whitespace-nowrap shrink-0">
+          {/* Centered Active Roles Pill */}
+          <nav className="hidden lg:flex items-center gap-4 text-xs font-semibold text-[#575A51] shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#111215] text-white text-xs font-bold shadow-2xs whitespace-nowrap shrink-0">
               <span className="size-1.5 rounded-full bg-[#D4F82C] animate-pulse"></span>
               <span>Active Roles ({jobs.length})</span>
             </span>
           </nav>
 
-          {/* Right Action Buttons */}
-          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenContactModal}
-              className="hidden sm:inline-flex h-9.5 items-center gap-2 px-4 rounded-full border border-[#E4E7DC] bg-white hover:bg-slate-50 text-[#111215] text-xs font-bold transition-all shadow-2xs cursor-pointer"
+          {/* Right Action Buttons: Candidate Login, Recruiter Login & Upload Resume */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <Link
+              to="/candidate"
+              className="inline-flex h-9.5 items-center gap-1.5 px-3.5 sm:px-4 rounded-full border border-[#E4E7DC] bg-white hover:bg-slate-50 text-[#111215] text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
             >
-              <MessageSquare size={13} className="text-[#8FB305]" />
-              <span>Contact</span>
-            </button>
+              <span>Candidate Login</span>
+            </Link>
+            <Link
+              to="/auth"
+              className="inline-flex h-9.5 items-center gap-1.5 px-3.5 sm:px-4 rounded-full border border-[#8FB305]/40 bg-[#D4F82C]/25 hover:bg-[#D4F82C]/45 text-[#111215] text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+            >
+              <span>Recruiter Login</span>
+            </Link>
             <Link
               to="/upload-resume"
-              className="inline-flex h-9.5 items-center gap-2 px-4 sm:px-5 rounded-full bg-[#111215] hover:bg-black text-white text-xs font-bold transition-all shadow-xs cursor-pointer group"
+              className="hidden sm:inline-flex h-9.5 items-center gap-2 px-4 sm:px-5 rounded-full bg-[#111215] hover:bg-black text-white text-xs font-bold transition-all shadow-xs cursor-pointer group whitespace-nowrap"
             >
               <Upload size={13} className="text-[#D4F82C]" />
-              <span className="hidden xs:inline">Upload Resume</span>
-              <span className="xs:hidden">Upload CV</span>
+              <span>Upload Resume</span>
               <span className="text-[#D4F82C] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform">↗</span>
             </Link>
           </div>
