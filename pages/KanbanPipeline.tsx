@@ -226,9 +226,14 @@ export default function KanbanPipeline() {
 
   // Schedule Modal State
   const [schedulePromptCandidate, setSchedulePromptCandidate] = useState<PipelineCandidate | null>(null);
+  const [scheduleMode, setScheduleMode] = useState<'In-Person / Venue' | 'Online'>('In-Person / Venue');
   const [scheduleDate, setScheduleDate] = useState<string>('');
   const [scheduleTime, setScheduleTime] = useState<string>('11:00');
-  const [scheduleLink, setScheduleLink] = useState<string>('https://meet.google.com/');
+  const [scheduleLink, setScheduleLink] = useState<string>('');
+  const [scheduleLocation, setScheduleLocation] = useState<string>('');
+  const [scheduleGoogleMapsUrl, setScheduleGoogleMapsUrl] = useState<string>('');
+  const [scheduleContactPerson, setScheduleContactPerson] = useState<string>('');
+  const [scheduleContactNumber, setScheduleContactNumber] = useState<string>('');
   const [scheduleNotes, setScheduleNotes] = useState<string>('Interview round with hiring team.');
 
   // Dropdown outside click handler
@@ -2329,43 +2334,133 @@ export default function KanbanPipeline() {
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="space-y-3 text-xs max-h-[65vh] overflow-y-auto pr-1">
               <div>
                 <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
-                  Interview Date
+                  Interview Mode
                 </label>
-                <input
-                  type="date"
-                  value={scheduleDate}
-                  onChange={(e) => setScheduleDate(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('In-Person / Venue')}
+                    className={`px-3 py-1.5 rounded-md border text-xs font-bold transition-all cursor-pointer ${
+                      scheduleMode === 'In-Person / Venue'
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                        : 'border-gray-300 dark:border-white/10 text-gray-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    In-Person / Venue
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('Online')}
+                    className={`px-3 py-1.5 rounded-md border text-xs font-bold transition-all cursor-pointer ${
+                      scheduleMode === 'Online'
+                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                        : 'border-gray-300 dark:border-white/10 text-gray-600 dark:text-neutral-400'
+                    }`}
+                  >
+                    Online (Video Call)
+                  </button>
+                </div>
               </div>
 
-              <div>
-                <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
-                  Time
-                </label>
-                <input
-                  type="time"
-                  value={scheduleTime}
-                  onChange={(e) => setScheduleTime(e.target.value)}
-                  className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
+                    Interview Date
+                  </label>
+                  <input
+                    type="date"
+                    value={scheduleDate}
+                    onChange={(e) => setScheduleDate(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
+                    Time
+                  </label>
+                  <input
+                    type="time"
+                    value={scheduleTime}
+                    onChange={(e) => setScheduleTime(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
-                  Meeting Link (Google Meet / Zoom)
-                </label>
-                <input
-                  type="text"
-                  value={scheduleLink}
-                  onChange={(e) => setScheduleLink(e.target.value)}
-                  placeholder="https://meet.google.com/..."
-                  className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
+                    Contact Person Name
+                  </label>
+                  <input
+                    type="text"
+                    value={scheduleContactPerson}
+                    onChange={(e) => setScheduleContactPerson(e.target.value)}
+                    placeholder="e.g., Rahul Sharma (HR)"
+                    className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
+                    Contact Person Number
+                  </label>
+                  <input
+                    type="tel"
+                    value={scheduleContactNumber}
+                    onChange={(e) => setScheduleContactNumber(e.target.value)}
+                    placeholder="e.g., +91 98765 43210"
+                    className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
               </div>
+
+              {scheduleMode === 'In-Person / Venue' ? (
+                <>
+                  <div>
+                    <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
+                      Interview Location / Venue
+                    </label>
+                    <input
+                      type="text"
+                      value={scheduleLocation}
+                      onChange={(e) => setScheduleLocation(e.target.value)}
+                      placeholder="e.g., Office Address, Nashik Road"
+                      className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
+                      Google Maps Location Link (Optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={scheduleGoogleMapsUrl}
+                      onChange={(e) => setScheduleGoogleMapsUrl(e.target.value)}
+                      placeholder="https://maps.google.com/?q=... or https://maps.app.goo.gl/..."
+                      className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
+                    Meeting Link (Google Meet / Zoom)
+                  </label>
+                  <input
+                    type="text"
+                    value={scheduleLink}
+                    onChange={(e) => setScheduleLink(e.target.value)}
+                    placeholder="https://meet.google.com/xxx-xxxx-xxx"
+                    className="w-full px-3 py-1.5 rounded-md border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-black text-gray-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="font-semibold text-gray-700 dark:text-neutral-300 block mb-1">
@@ -2391,10 +2486,18 @@ export default function KanbanPipeline() {
               <button
                 type="button"
                 onClick={() => {
+                  const trimmedLocation = scheduleLocation.trim();
+                  const trimmedMapsUrl = scheduleGoogleMapsUrl.trim();
+                  const trimmedLink = scheduleMode === 'Online' ? scheduleLink.trim() : '';
                   const payload = {
                     date: scheduleDate || new Date().toISOString().split('T')[0],
                     time: scheduleTime,
-                    link: scheduleLink,
+                    link: trimmedLink,
+                    location: scheduleMode === 'In-Person / Venue' ? trimmedLocation : '',
+                    googleMapsUrl: scheduleMode === 'In-Person / Venue' ? trimmedMapsUrl : '',
+                    contactPerson: scheduleContactPerson.trim(),
+                    contactNumber: scheduleContactNumber.trim(),
+                    mode: scheduleMode,
                     notes: scheduleNotes,
                   };
                   handleUpdateCandidateStage(schedulePromptCandidate.id, 'Interview Scheduled', payload);

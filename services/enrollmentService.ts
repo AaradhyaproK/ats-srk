@@ -425,3 +425,131 @@ export const generateRegistrationReceiptPdf = (candidate: Record<string, any>): 
 
   return doc.output('blob');
 };
+
+/**
+ * Generates an Interview Call Letter PDF dynamically from Firestore candidate & scheduled interview data.
+ */
+export const generateInterviewCallLetterPdf = (
+  candidate: Record<string, any>,
+  application: Record<string, any>
+): Blob => {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 16;
+  const contentWidth = pageWidth - margin * 2;
+  let y = 18;
+
+  // Header Banner
+  doc.setFillColor(17, 18, 21);
+  doc.rect(margin, y - 6, contentWidth, 24, 'F');
+  doc.setTextColor(212, 248, 44);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text('SRK Training Centre & Job Placement', pageWidth / 2, y + 3, { align: 'center' });
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.text('OFFICIAL INTERVIEW CALL LETTER', pageWidth / 2, y + 11, { align: 'center' });
+  y += 26;
+
+  const sched = application?.scheduledInterview || {};
+  const issueDate = new Date().toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+  const refNo = candidate.enrollmentNumber
+    ? `CALL-${String(candidate.enrollmentNumber).replace(/[^A-Z0-9-]/gi, '')}`
+    : `CALL-${String(application?.id || candidate?.id || '0001').slice(-6).toUpperCase()}`;
+
+  doc.setTextColor(17, 18, 21);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(`Ref No: ${refNo}`, margin, y);
+  doc.text(`Issued On: ${issueDate}`, pageWidth - margin, y, { align: 'right' });
+  y += 7;
+
+  doc.setDrawColor(200, 204, 196);
+  doc.line(margin, y, pageWidth - margin, y);
+  y += 9;
+
+  // Greeting
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10.5);
+  doc.text(`Dear ${String(candidate?.name || 'Candidate')},`, margin, y);
+  y += 6;
+  const introText = `Congratulations! You have been shortlisted and invited for an interview for the position of ${String(
+    application?.jobTitle || 'Role'
+  )}${application?.companyName ? ` at ${application.companyName}` : ''}. Please find your interview schedule and contact details below:`;
+  const introLines = doc.splitTextToSize(introText, contentWidth);
+  doc.text(introLines, margin, y);
+  y += introLines.length * 5.2 + 5;
+
+  // Details Box
+  const addRow = (label: string, value: string) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(90, 95, 88);
+    doc.text(label, margin + 4, y);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(17, 18, 21);
+    const valLines = doc.splitTextToSize(value || '—', contentWidth - 56);
+    doc.text(valLines, margin + 52, y);
+    y += Math.max(7.5, valLines.length * 5 + 2.5);
+  };
+
+  doc.setFillColor(248, 249, 245);
+  doc.roundedRect(margin, y - 4, contentWidth, sched.googleMapsUrl ? 104 : 92, 3, 3, 'F');
+  y += 3;
+
+  addRow('Enrollment ID:', String(candidate?.enrollmentNumber || 'N/A'));
+  addRow('Candidate Name:', String(candidate?.name || 'Candidate'));
+  addRow('Job Role:', String(application?.jobTitle || '—'));
+  addRow('Company:', String(application?.companyName || 'Hiring Partner'));
+  addRow('Interview Date:', String(sched.date || 'To be confirmed'));
+  addRow('Interview Time:', String(sched.time || 'To be confirmed'));
+  addRow('Location / Venue:', String(sched.location || (sched.link ? 'Online (Video Call)' : 'To be confirmed')));
+  if (sched.googleMapsUrl) {
+    addRow('Google Maps:', String(sched.googleMapsUrl));
+  }
+  if (sched.link) {
+    addRow('Meeting Link:', String(sched.link));
+  }
+  addRow('Contact Person:', String(sched.contactPerson || sched.interviewer || 'HR / Placement Desk'));
+  addRow('Contact Number:', String(sched.contactNumber || '—'));
+
+  y += 6;
+  if (sched.notes) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(17, 18, 21);
+    doc.text('Instructions & Notes:', margin, y);
+    y += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(70, 75, 70);
+    const noteLines = doc.splitTextToSize(String(sched.notes), contentWidth);
+    doc.text(noteLines, margin, y);
+    y += noteLines.length * 5 + 6;
+  }
+
+  doc.setDrawColor(220, 224, 216);
+  doc.line(margin, y, pageWidth - margin, y);
+  y += 7;
+
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(8.5);
+  doc.setTextColor(90, 95, 88);
+  doc.text(
+    'Please carry a printed or digital copy of this Call Letter, your updated resume, and a valid government ID proof.',
+    margin,
+    y
+  );
+
+  return doc.output('blob');
+};

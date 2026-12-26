@@ -86,7 +86,7 @@ import Logo from '../components/Logo';
 import HireXLogo, { HireXMark } from '../components/HireXLogo';
 import { useTheme } from '../context/ThemeContext';
 import { useFreeTrial } from '../hooks/useFreeTrial';
-import { generateRegistrationReceiptPdf } from '../services/enrollmentService';
+import { generateRegistrationReceiptPdf, generateInterviewCallLetterPdf } from '../services/enrollmentService';
 import { auth, db } from '../services/firebase';
 import { calculateJobMatchScore, JobMatchResult, CandidateMatchProfile } from '../services/jobMatchService';
 import { speak, stopSpeech } from '../lib/tts';
@@ -130,10 +130,12 @@ export interface CandidateApplicationInfo {
   statusUpdatedAt?: any;
   scheduledInterview?: {
     contactPerson?: string;
+    contactNumber?: string;
     date?: string;
     time?: string;
     mode?: string;
     location?: string;
+    googleMapsUrl?: string;
     link?: string;
     notes?: string;
   };
@@ -145,6 +147,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
   const { isDark, toggleTheme } = useTheme();
   const { isTrialActive } = useFreeTrial();
   const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [callLetterModal, setCallLetterModal] = useState<{ application: any; pdfUrl: string } | null>(null);
   const [receiptPdfUrl, setReceiptPdfUrl] = useState<string | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
@@ -5765,19 +5768,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
             </span>
           </div>
 
-          {/* Right Actions: Theme Switcher & Profile with Rounded Avatar */}
+          {/* Right Actions: Profile with Rounded Avatar */}
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Day / Night Theme Toggle */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="size-8 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 hover:bg-[#F8F9F5] dark:hover:bg-white/10 text-[#575A51] dark:text-neutral-300 flex items-center justify-center transition-all cursor-pointer shadow-2xs"
-              title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label="Toggle theme"
-            >
-              {isDark ? <Sun size={14} className="text-amber-400" /> : <Moon size={14} />}
-            </button>
-
             {/* Profile with Rounded Avatar & Interactive Popover */}
             <div className="relative group/avatar">
               <div className="flex items-center gap-2.5 cursor-pointer border-l border-[#E4E7DC] dark:border-white/10 pl-3 py-1">
@@ -7343,16 +7335,16 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
                           {/* Middle Content Box: Scheduled Interview OR Active Pipeline Progress Box */}
                           {scheduled ? (
-                            <div className="mt-2 mb-3 p-3 sm:p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 space-y-2.5 flex-1 flex flex-col justify-between">
+                            <div className="mt-2 mb-3 p-3.5 sm:p-4 rounded-2xl border border-[#E4E7DC] dark:border-white/10 bg-[#FAFAF8] dark:bg-white/[0.03] space-y-2.5 flex-1 flex flex-col justify-between">
                               <div className="space-y-2.5">
                                 <div className="flex items-center justify-between flex-wrap gap-2">
                                   <div className="flex items-center gap-1.5">
-                                    <Calendar className="text-amber-500" size={15} />
-                                    <span className="text-[11px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                                      📅 Interview Scheduled — {scheduled.round || 'Candidate Interview'}
+                                    <Calendar className="text-[#8FB305] dark:text-[#D4F82C]" size={15} />
+                                    <span className="text-[11px] font-black uppercase tracking-wider text-[#111215] dark:text-white">
+                                      Interview Scheduled — {scheduled.round || 'Candidate Interview'}
                                     </span>
                                   </div>
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#D4F82C] text-[#111215] border border-[#8FB305]/30">
                                     Confirmed Session
                                   </span>
                                 </div>
@@ -7360,54 +7352,78 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                                 {/* Key Session Details Grid */}
                                 <div className="grid grid-cols-2 gap-2 text-xs">
                                   {scheduled.date && (
-                                    <div className="p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200/50 dark:border-white/5">
-                                      <span className="text-slate-400 text-[10px] uppercase font-bold block">Date</span>
-                                      <span className="font-bold">{scheduled.date}</span>
+                                    <div className="p-2.5 rounded-xl bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10">
+                                      <span className="text-[#73766C] dark:text-neutral-400 text-[10px] uppercase font-bold block">Date</span>
+                                      <span className="font-bold text-[#111215] dark:text-white">{scheduled.date}</span>
                                     </div>
                                   )}
                                   {scheduled.time && (
-                                    <div className="p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200/50 dark:border-white/5">
-                                      <span className="text-slate-400 text-[10px] uppercase font-bold block">Time</span>
-                                      <span className="font-bold">{scheduled.time}</span>
+                                    <div className="p-2.5 rounded-xl bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10">
+                                      <span className="text-[#73766C] dark:text-neutral-400 text-[10px] uppercase font-bold block">Time</span>
+                                      <span className="font-bold text-[#111215] dark:text-white">{scheduled.time}</span>
                                     </div>
                                   )}
-                                  {(scheduled.contactPerson || scheduled.interviewer) && (
-                                    <div className="p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200/50 dark:border-white/5">
-                                      <span className="text-slate-400 text-[10px] uppercase font-bold block">Contact Person</span>
-                                      <span className="font-bold truncate block">{scheduled.contactPerson || scheduled.interviewer}</span>
+                                  {(scheduled.contactPerson || scheduled.interviewer || scheduled.contactNumber) && (
+                                    <div className="p-2.5 rounded-xl bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10">
+                                      <span className="text-[#73766C] dark:text-neutral-400 text-[10px] uppercase font-bold block">Contact Person</span>
+                                      <span className="font-bold text-[#111215] dark:text-white truncate block">
+                                        {scheduled.contactPerson || scheduled.interviewer || 'HR / Placement Desk'}
+                                      </span>
+                                      {scheduled.contactNumber && (
+                                        <a href={`tel:${scheduled.contactNumber}`} className="text-[11px] font-mono text-[#8FB305] dark:text-[#D4F82C] hover:underline block mt-0.5 font-bold">
+                                          {scheduled.contactNumber}
+                                        </a>
+                                      )}
                                     </div>
                                   )}
                                   {scheduled.mode && (
-                                    <div className="p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200/50 dark:border-white/5">
-                                      <span className="text-slate-400 text-[10px] uppercase font-bold block">Interview Mode</span>
-                                      <span className="font-bold">{scheduled.mode}</span>
+                                    <div className="p-2.5 rounded-xl bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10">
+                                      <span className="text-[#73766C] dark:text-neutral-400 text-[10px] uppercase font-bold block">Interview Mode</span>
+                                      <span className="font-bold text-[#111215] dark:text-white">{scheduled.mode}</span>
                                     </div>
                                   )}
                                 </div>
 
-                                {/* Venue Location if specified */}
-                                {scheduled.location && (
-                                  <div className="p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200/50 dark:border-white/5 text-xs flex items-center gap-2">
-                                    <MapPin size={13} className="text-amber-500 shrink-0" />
-                                    <div>
-                                      <span className="text-slate-400 text-[10px] uppercase font-bold block">Venue / Location</span>
-                                      <span className="font-bold">{scheduled.location}</span>
+                                {/* Venue Location & Google Maps Link if specified */}
+                                {(scheduled.location || scheduled.googleMapsUrl) && (
+                                  <div className="p-2.5 rounded-xl bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-xs flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <MapPin size={13} className="text-[#8FB305] dark:text-[#D4F82C] shrink-0" />
+                                      <div className="min-w-0">
+                                        <span className="text-[#73766C] dark:text-neutral-400 text-[10px] uppercase font-bold block">Venue / Location</span>
+                                        <span className="font-bold text-[#111215] dark:text-white break-words">{scheduled.location || 'See Google Maps location'}</span>
+                                      </div>
                                     </div>
+                                    {scheduled.googleMapsUrl && (
+                                      <a
+                                        href={scheduled.googleMapsUrl.startsWith('http') ? scheduled.googleMapsUrl : `https://${scheduled.googleMapsUrl}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 rounded-lg bg-[#D4F82C]/25 hover:bg-[#D4F82C]/40 text-[#111215] dark:text-[#D4F82C] border border-[#8FB305]/35 px-2.5 py-1 text-[11px] font-bold shrink-0 transition-colors"
+                                      >
+                                        <MapPin size={11} />
+                                        <span>Open Google Maps</span>
+                                        <ExternalLink size={10} />
+                                      </a>
+                                    )}
                                   </div>
                                 )}
 
                                 {/* Recruiter Notes / Instructions if specified */}
                                 {scheduled.notes && (
-                                  <div className="p-2 rounded-lg bg-black/5 dark:bg-white/5 border border-slate-200/50 dark:border-white/5 text-xs">
-                                    <span className="text-slate-400 text-[10px] uppercase font-bold block mb-0.5">Instructions & Notes</span>
-                                    <p className="italic text-slate-700 dark:text-slate-300 text-[11px]">{scheduled.notes}</p>
+                                  <div className="p-2.5 rounded-xl bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-xs">
+                                    <span className="text-[#73766C] dark:text-neutral-400 text-[10px] uppercase font-bold block mb-0.5">Instructions & Notes</span>
+                                    <p className="italic text-[#575A51] dark:text-neutral-300 text-[11px]">{scheduled.notes}</p>
                                   </div>
                                 )}
                               </div>
 
-                              {/* Contact & Meeting Details (Smartly detects Phone vs Web Video URL) */}
+                              {/* Contact & Meeting Details (Hidden for In-Person interviews or bare placeholder URLs) */}
                               {scheduled.link && (() => {
                                 const raw = String(scheduled.link).trim();
+                                const isBarePlaceholder = /^https?:\/\/(meet\.google\.com|zoom\.us)\/?$/i.test(raw);
+                                const isInPerson = String(scheduled.mode || '').toLowerCase().includes('in-person');
+                                if (!raw || isBarePlaceholder || isInPerson) return null;
                                 const cleanDigits = raw.replace(/\D/g, '');
                                 const isPhoneNumber = cleanDigits.length >= 7 && cleanDigits.length <= 15 && !raw.includes('http') && !raw.includes('.com') && !raw.includes('/') && !raw.includes('meet');
                                 const isWebUrl = raw.startsWith('http://') || raw.startsWith('https://') || raw.includes('meet.google') || raw.includes('zoom.us') || raw.includes('teams.microsoft') || raw.includes('.com') || raw.includes('.in');
@@ -7415,16 +7431,16 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                                 const waDigits = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
 
                                 return (
-                                  <div className="mt-1.5 p-2.5 sm:p-3 rounded-xl border border-amber-500/30 bg-white/80 dark:bg-black/30 space-y-2">
+                                  <div className="mt-1.5 p-2.5 sm:p-3 rounded-xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-black/30 space-y-2">
                                     <div className="flex items-center justify-between">
-                                      <div className="flex items-center gap-1.5 text-[11px] font-black text-amber-700 dark:text-amber-400 uppercase tracking-wider">
+                                      <div className="flex items-center gap-1.5 text-[11px] font-black text-[#111215] dark:text-[#D4F82C] uppercase tracking-wider">
                                         {isPhoneNumber ? <Phone size={12} /> : <ExternalLink size={12} />}
                                         <span>{isPhoneNumber ? 'Interviewer Contact' : isWebUrl ? 'Meeting URL / Platform' : 'Meeting Details'}</span>
                                       </div>
                                       <button
                                         type="button"
                                         onClick={() => handleCopyInterviewLink(raw)}
-                                        className="text-[10px] text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1 font-semibold cursor-pointer"
+                                        className="text-[10px] text-[#8FB305] dark:text-[#D4F82C] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
                                       >
                                         {copiedLink === raw ? <Check size={11} /> : <Copy size={11} />}
                                         <span>{copiedLink === raw ? 'Copied!' : 'Copy'}</span>
@@ -7464,7 +7480,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                                           href={fullUrl}
                                           target="_blank"
                                           rel="noopener noreferrer"
-                                          className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 shadow-md shadow-amber-500/20 flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
+                                          className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-[#111215] bg-[#D4F82C] hover:bg-[#c5ea1f] border border-[#8FB305]/30 shadow-xs flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
                                         >
                                           <ExternalLink size={13} />
                                           <span>Join Video Call</span>
@@ -7476,7 +7492,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                                         onClick={() => handleCopyInterviewLink(raw)}
                                         className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1 transition-all cursor-pointer ${copiedLink === raw
                                             ? 'bg-emerald-500/20 text-emerald-500 border-emerald-500/40'
-                                            : 'border-amber-500/30 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10'
+                                            : 'border-[#E4E7DC] dark:border-white/10 text-[#575A51] dark:text-neutral-300 hover:bg-[#F8F9F5] dark:hover:bg-white/10'
                                           }`}
                                       >
                                         {copiedLink === raw ? <Check size={12} /> : <Copy size={12} />}
@@ -7486,6 +7502,27 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                                   </div>
                                 );
                               })()}
+
+                              <div className="pt-1 flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!candidate) return;
+                                    const enrichedApp = {
+                                      ...appInfo,
+                                      jobTitle: appInfo.jobTitle || job.title,
+                                      companyName: appInfo.companyName || (job as any).companyName || job.department || 'Hiring Partner',
+                                    };
+                                    const blob = generateInterviewCallLetterPdf(candidate, enrichedApp);
+                                    const pdfUrl = URL.createObjectURL(blob);
+                                    setCallLetterModal({ application: enrichedApp, pdfUrl });
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#111215] dark:bg-[#D4F82C] text-white dark:text-[#111215] px-3.5 py-2 text-xs font-bold shadow-xs hover:opacity-90 transition-all cursor-pointer"
+                                >
+                                  <FileText size={13} />
+                                  <span>View / Download Call Letter</span>
+                                </button>
+                              </div>
                             </div>
                           ) : !isRejected ? (
                             <div className="mt-2 mb-3 p-3 sm:p-3.5 rounded-xl border border-[#E4E7DC] dark:border-white/10 bg-[#FAFAF8] dark:bg-white/[0.03] space-y-2.5 flex-1 flex flex-col justify-between">
@@ -9087,20 +9124,66 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#575A51] dark:text-neutral-300">
                               {modalAppInfo.scheduledInterview.date && (
-                                <div>🗓 <strong>Date:</strong> {modalAppInfo.scheduledInterview.date} {modalAppInfo.scheduledInterview.time}</div>
+                                <div><strong>Date:</strong> {modalAppInfo.scheduledInterview.date} {modalAppInfo.scheduledInterview.time}</div>
                               )}
                               {modalAppInfo.scheduledInterview.contactPerson && (
-                                <div>👤 <strong>Contact:</strong> {modalAppInfo.scheduledInterview.contactPerson}</div>
+                                <div>
+                                  <strong>Contact:</strong> {modalAppInfo.scheduledInterview.contactPerson}
+                                  {modalAppInfo.scheduledInterview.contactNumber && (
+                                    <a href={`tel:${modalAppInfo.scheduledInterview.contactNumber}`} className="ml-1.5 font-mono text-[#8FB305] dark:text-[#D4F82C] hover:underline">
+                                      ({modalAppInfo.scheduledInterview.contactNumber})
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                              {!modalAppInfo.scheduledInterview.contactPerson && modalAppInfo.scheduledInterview.contactNumber && (
+                                <div><strong>Contact No.:</strong> <a href={`tel:${modalAppInfo.scheduledInterview.contactNumber}`} className="font-mono hover:underline">{modalAppInfo.scheduledInterview.contactNumber}</a></div>
                               )}
                               {modalAppInfo.scheduledInterview.mode && (
-                                <div>💼 <strong>Mode:</strong> {modalAppInfo.scheduledInterview.mode}</div>
+                                <div><strong>Mode:</strong> {modalAppInfo.scheduledInterview.mode}</div>
                               )}
                               {modalAppInfo.scheduledInterview.location && (
-                                <div>📍 <strong>Venue:</strong> {modalAppInfo.scheduledInterview.location}</div>
+                                <div><strong>Venue:</strong> {modalAppInfo.scheduledInterview.location}</div>
                               )}
+                              {modalAppInfo.scheduledInterview.googleMapsUrl && (
+                                <div className="sm:col-span-2">
+                                  <a
+                                    href={modalAppInfo.scheduledInterview.googleMapsUrl.startsWith('http') ? modalAppInfo.scheduledInterview.googleMapsUrl : `https://${modalAppInfo.scheduledInterview.googleMapsUrl}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8FB305] dark:text-[#D4F82C] hover:underline"
+                                  >
+                                    <MapPin size={12} />
+                                    <span>Open Interview Location in Google Maps</span>
+                                  </a>
+                                </div>
+                              )}
+                            </div>
+                            <div className="pt-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!candidate) return;
+                                  const enrichedApp = {
+                                    ...modalAppInfo,
+                                    jobTitle: modalAppInfo.jobTitle || modalJob?.title || 'Interview',
+                                    companyName: modalAppInfo.companyName || (modalJob as any)?.companyName || modalJob?.department || 'Hiring Partner',
+                                  };
+                                  const blob = generateInterviewCallLetterPdf(candidate, enrichedApp);
+                                  const pdfUrl = URL.createObjectURL(blob);
+                                  setCallLetterModal({ application: enrichedApp, pdfUrl });
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#111215] dark:bg-[#D4F82C] text-white dark:text-[#111215] px-3 py-1.5 text-xs font-bold shadow-xs hover:opacity-90 transition-all cursor-pointer"
+                              >
+                                <FileText size={13} />
+                                <span>View / Download Call Letter</span>
+                              </button>
                             </div>
                             {modalAppInfo.scheduledInterview.link && (() => {
                               const raw = String(modalAppInfo.scheduledInterview.link).trim();
+                              const isBarePlaceholder = /^https?:\/\/(meet\.google\.com|zoom\.us)\/?$/i.test(raw);
+                              const isInPerson = String(modalAppInfo.scheduledInterview.mode || '').toLowerCase().includes('in-person');
+                              if (!raw || isBarePlaceholder || isInPerson) return null;
                               const cleanDigits = raw.replace(/\D/g, '');
                               const isPhone = cleanDigits.length >= 7 && cleanDigits.length <= 15 && !raw.includes('http') && !raw.includes('.com') && !raw.includes('/') && !raw.includes('meet');
                               const isWeb = raw.startsWith('http://') || raw.startsWith('https://') || raw.includes('meet.google') || raw.includes('zoom.us') || raw.includes('teams.microsoft') || raw.includes('.com') || raw.includes('.in');
@@ -9359,6 +9442,83 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         </div>
         );
       })()}
+
+      {/* Interview Call Letter PDF Modal */}
+      {callLetterModal && candidate && (
+        <div
+          className="fixed inset-0 z-[1000] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => {
+            if (callLetterModal.pdfUrl) URL.revokeObjectURL(callLetterModal.pdfUrl);
+            setCallLetterModal(null);
+          }}
+        >
+          <div
+            className="w-full max-w-3xl rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-4 sm:p-6 shadow-2xl space-y-4 flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E7DC] dark:border-white/10 pb-3">
+              <div>
+                <h3 className="text-base font-black text-[#111215] dark:text-white">
+                  Interview Call Letter (PDF)
+                </h3>
+                <p className="text-[11px] text-[#73766C] dark:text-neutral-400">
+                  {callLetterModal.application?.jobTitle || 'Interview'} • Enrollment No:{' '}
+                  <span className="font-mono font-bold text-[#111215] dark:text-[#D4F82C]">
+                    {candidate.enrollmentNumber || 'N/A'}
+                  </span>
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={callLetterModal.pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-[#F8F9F5] dark:bg-white/5 text-[#111215] dark:text-white px-3.5 py-2 text-xs font-bold hover:opacity-90"
+                >
+                  <ExternalLink size={13} />
+                  <span>Open PDF</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pdfBlob = generateInterviewCallLetterPdf(candidate, callLetterModal.application);
+                    const url = URL.createObjectURL(pdfBlob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `SRK_Call_Letter_${candidate.enrollmentNumber || candidate.id || 'candidate'}.pdf`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] dark:bg-[#D4F82C] text-white dark:text-[#111215] px-4 py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
+                >
+                  <Download size={14} />
+                  <span>Download Call Letter</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (callLetterModal.pdfUrl) URL.revokeObjectURL(callLetterModal.pdfUrl);
+                    setCallLetterModal(null);
+                  }}
+                  className="p-1.5 rounded-full hover:bg-[#F8F9F5] dark:hover:bg-white/10 text-[#73766C] cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-[460px] rounded-2xl border border-[#E4E7DC] dark:border-white/10 overflow-hidden bg-neutral-100 dark:bg-black">
+              <iframe
+                src={callLetterModal.pdfUrl}
+                className="w-full h-[520px] border-0"
+                title="SRK Interview Call Letter PDF"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Native App-like Mobile Bottom Navigation Bar */}
       <nav aria-label="Candidate Navigation" className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0c0c10]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/10 px-2 py-2 flex items-center justify-around shadow-2xl safe-area-inset-bottom">
