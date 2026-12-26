@@ -28,7 +28,8 @@ import {
   Check,
   Building,
   Award,
-  Ban
+  Ban,
+  MessageSquare
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useMessageBox } from '../components/MessageBox';
