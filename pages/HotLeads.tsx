@@ -126,6 +126,8 @@ export interface HotLeadItem {
   resumeUrl?: string;
   resumeFileName?: string;
   source?: string;
+  isExternalCandidate?: boolean;
+  candidateSource?: string;
   screeningAnswers?: any[];
   screenerPassedCount?: number;
   screenerTotalCount?: number;
@@ -160,6 +162,7 @@ export default function HotLeads() {
   const [selectedJobId, setSelectedJobId] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<'all' | 'under_review' | 'shortlisted' | 'scheduled' | 'hired' | 'rejected'>('all');
   const [stageFilter, setStageFilter] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'external' | 'database'>('all');
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [sendingReminderId, setSendingReminderId] = useState<string | null>(null);
   const [bulkSending, setBulkSending] = useState(false);
@@ -286,8 +289,9 @@ export default function HotLeads() {
             `Pre-screened talent with ${exp} years verified experience in ${lead.jobTitle}. Evaluated with AI match score of ${lead.matchScore || 85}%.`;
 
           let resumeUrl = lead.resumeUrl || lead.candidateDetails?.resumeUrl || '';
+          let enrollmentNumber = (lead as any).enrollmentNumber || lead.candidateDetails?.enrollmentNumber || '';
 
-          if ((!resumeUrl || skills.length === 0) && lead.candidateEmail) {
+          if ((!resumeUrl || skills.length === 0 || !enrollmentNumber) && lead.candidateEmail) {
             try {
               const cleanEmail = lead.candidateEmail.toLowerCase().trim();
               const qDump = query(collection(db, 'resumeDumpCandidates'), where('email', '==', cleanEmail));
@@ -300,6 +304,9 @@ export default function HotLeads() {
                 if (skills.length === 0) {
                   skills = dData.skills || dData.profile?.skills || [];
                 }
+                if (!enrollmentNumber) {
+                  enrollmentNumber = dData.enrollmentNumber || dData.profile?.enrollmentNumber || '';
+                }
               }
             } catch (err) {
               console.warn('Fallback resume resolution error:', err);
@@ -310,6 +317,7 @@ export default function HotLeads() {
             id: lead.id,
             applicationDocId: lead.applicationDocId || '',
             candidateId: lead.candidateId || '',
+            enrollmentNumber,
             candidateEmail: lead.candidateEmail || '',
             candidatePhone: lead.candidatePhone || '',
             candidateName: lead.candidateName,
@@ -517,6 +525,18 @@ export default function HotLeads() {
           matchGrade: app.matchGrade,
           resumeUrl: app.resumeUrl || '',
           source: app.source || 'Candidate Application',
+          isExternalCandidate: Boolean(app.isExternalCandidate || app.candidateSource === 'external' || app.source === 'External Candidate Apply' || app.source === 'external_quick_apply'),
+          candidateSource: app.candidateSource || (app.isExternalCandidate ? 'external' : 'database'),
+          candidateDetails: app.candidateDetails || {
+            experience: app.experience,
+            education: app.highestEducation || app.education,
+            skills: app.skills,
+            location: app.location,
+            currentSalary: app.currentSalary,
+            expectedSalary: app.expectedSalary,
+            noticePeriod: app.noticePeriod,
+            resumeUrl: app.resumeUrl,
+          },
           screeningAnswers: app.screeningAnswers || [],
           screenerPassedCount: app.screenerPassedCount || (Array.isArray(app.screeningAnswers) ? app.screeningAnswers.filter((a: any) => a.isPassed !== false).length : 0),
           screenerTotalCount: app.screenerTotalCount || (Array.isArray(app.screeningAnswers) ? app.screeningAnswers.length : 0),
@@ -1060,8 +1080,8 @@ export default function HotLeads() {
   ) => {
     setIsUpdatingStatus(true);
     try {
-      const notifyEmail = options?.notifyByEmail ?? notifyCandidateEmail;
-      const notifyWhatsApp = options?.notifyByWhatsApp ?? notifyCandidateWhatsApp;
+      const notifyEmail = isTrialActive ? (options?.notifyByEmail ?? notifyCandidateEmail) : false;
+      const notifyWhatsApp = isTrialActive ? (options?.notifyByWhatsApp ?? notifyCandidateWhatsApp) : false;
       const updateData: any = {
         status: targetStatus,
         statusUpdatedAt: new Date().toISOString(),
@@ -1273,6 +1293,33 @@ export default function HotLeads() {
     const promptNotes = statusPromptNotes;
     setStatusChangePrompt(null);
 
+    if (!isTrialActive && modeToUse !== 'none') {
+      await handleUpdateStatus(promptLead, targetStatus, {
+        notifyByEmail: false,
+        notifyByWhatsApp: false,
+        scheduleDetails: schedulePayload,
+        recruiterNotes: promptNotes.trim() ? promptNotes.trim() : undefined,
+      });
+
+      const statusMsg = `Hello ${promptLead.candidateName},\n\nYour application status for ${promptLead.jobTitle} has been updated to: ${targetStatus}.\n${promptNotes.trim() ? `\nNote: ${promptNotes.trim()}\n` : ''}\nBest regards,\nHiring Team`;
+      if (modeToUse === 'whatsapp' || modeToUse === 'both') {
+        const rawPhone = String(promptLead.candidatePhone || '').replace(/\D/g, '');
+        const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+        window.open(
+          waPhone
+            ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(statusMsg)}`
+            : `https://wa.me/?text=${encodeURIComponent(statusMsg)}`,
+          '_blank'
+        );
+      }
+      if (modeToUse === 'email' || modeToUse === 'both') {
+        const subject = `Application Update: ${promptLead.jobTitle} — ${targetStatus}`;
+        const to = promptLead.candidateEmail ? encodeURIComponent(promptLead.candidateEmail) : '';
+        window.location.href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(statusMsg)}`;
+      }
+      return;
+    }
+
     await handleUpdateStatus(promptLead, targetStatus, {
       notifyByEmail,
       notifyByWhatsApp,
@@ -1355,6 +1402,11 @@ export default function HotLeads() {
 
       // Stage filter
       if (stageFilter !== 'all' && lead.status !== stageFilter) return false;
+
+      // External vs Database filter
+      const isExt = Boolean(lead.isExternalCandidate || lead.candidateSource === 'external' || lead.source === 'External Candidate Apply' || lead.source === 'external_quick_apply');
+      if (sourceFilter === 'external' && !isExt) return false;
+      if (sourceFilter === 'database' && isExt) return false;
 
       // Job filter
       if (selectedJobId !== 'all' && lead.jobId !== selectedJobId) return false;
@@ -2119,6 +2171,26 @@ export default function HotLeads() {
               )}
             </div>
 
+            {/* Source Filter Dropdown (All / External Candidates / Database) */}
+            <div className="relative shrink-0">
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value as 'all' | 'external' | 'database')}
+                className={`h-9 rounded-full border px-3 text-xs outline-none cursor-pointer max-w-[175px] transition-all shadow-xs ${
+                  sourceFilter === 'external'
+                    ? 'border-amber-400 bg-amber-100 text-amber-900 font-bold'
+                    : sourceFilter === 'database'
+                    ? 'border-[#111215] bg-[#111215] text-white font-bold'
+                    : 'border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5]'
+                }`}
+                aria-label="Filter by Candidate Source"
+              >
+                <option value="all">Source: All Candidates</option>
+                <option value="external">External Candidates Only</option>
+                <option value="database">Database / Invited</option>
+              </select>
+            </div>
+
             {/* Stage Filter Dropdown */}
             <div className="relative shrink-0">
               <select
@@ -2138,7 +2210,10 @@ export default function HotLeads() {
               </select>
             </div>
 
-            {/* Sort by Match Score Dropdown */}
+
+
+            {/* Sort by Match Score Dropdown (Free Trial Only) */}
+            {isTrialActive && (
             <div className="relative shrink-0">
               <select
                 value={scoreSortOrder}
@@ -2155,6 +2230,7 @@ export default function HotLeads() {
                 <option value="score_asc">Score: Lowest First</option>
               </select>
             </div>
+            )}
 
             {/* Reset Filter Button if active */}
             {hasActiveFilters && (
@@ -2370,6 +2446,20 @@ export default function HotLeads() {
                                 <div className="geist-small text-[10px] text-gray-400 dark:text-[#6b7280] font-mono flex items-center gap-1 mt-0.5">
                                   <Phone className="size-2.5 text-gray-400 dark:text-[#8f8f8f]" />
                                   <a href={`tel:${lead.candidatePhone}`} className="hover:underline">{lead.candidatePhone}</a>
+                                </div>
+                              )}
+
+                              {(lead.isExternalCandidate || lead.candidateSource === 'external' || lead.source === 'External Candidate Apply' || lead.source === 'external_quick_apply') && (
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                    External Candidate
+                                  </span>
+                                  {lead.candidateDetails?.location && (
+                                    <span className="text-[10px] text-gray-500">📍 {lead.candidateDetails.location}</span>
+                                  )}
+                                  {lead.candidateDetails?.experience !== undefined && lead.candidateDetails?.experience !== '' && (
+                                    <span className="text-[10px] text-gray-500">• {lead.candidateDetails.experience} yrs</span>
+                                  )}
                                 </div>
                               )}
 
@@ -2645,7 +2735,7 @@ export default function HotLeads() {
                 <div>
                   <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                     <span>{selectedCandidateDetail.candidateName}</span>
-                    {(() => {
+                    {isTrialActive && (() => {
                       const match = getLeadMatchResult(selectedCandidateDetail);
                       const score = match ? match.overallScore : (selectedCandidateDetail.matchScore || 0);
                       const grade = match?.matchGrade || selectedCandidateDetail.matchGrade || (score >= 80 ? 'Excellent Fit' : score >= 60 ? 'Good Fit' : 'Moderate Fit');
@@ -2714,6 +2804,7 @@ export default function HotLeads() {
                 </div>
 
                 {newStatusSelection !== 'Interview Scheduled' && (
+                  isTrialActive ? (
                   <div className="flex flex-wrap items-center gap-3">
                     <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
                       <input
@@ -2774,6 +2865,68 @@ export default function HotLeads() {
                       <span>Update & Notify</span>
                     </button>
                   </div>
+                  ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateStatus(selectedCandidateDetail, newStatusSelection, {
+                          notifyByEmail: false,
+                          notifyByWhatsApp: false,
+                          recruiterNotes: recruiterNotesInput,
+                        });
+                      }}
+                      disabled={isUpdatingStatus}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/[0.05] text-slate-700 dark:text-slate-300 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      <Check size={13} />
+                      <span>Save Stage</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateStatus(selectedCandidateDetail, newStatusSelection, {
+                          notifyByEmail: false,
+                          notifyByWhatsApp: false,
+                          recruiterNotes: recruiterNotesInput,
+                        });
+                        const rawPhone = String(selectedCandidateDetail.candidatePhone || '').replace(/\D/g, '');
+                        const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+                        const msg = `Hello ${selectedCandidateDetail.candidateName},\n\nYour application status for ${selectedCandidateDetail.jobTitle} has been updated to: ${newStatusSelection}.\n${recruiterNotesInput ? `\nNote: ${recruiterNotesInput}\n` : ''}\nBest regards,\nHiring Team`;
+                        window.open(
+                          waPhone
+                            ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(msg)}`
+                            : `https://wa.me/?text=${encodeURIComponent(msg)}`,
+                          '_blank'
+                        );
+                      }}
+                      disabled={isUpdatingStatus}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      <MessageCircle size={13} />
+                      <span>WhatsApp Web</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateStatus(selectedCandidateDetail, newStatusSelection, {
+                          notifyByEmail: false,
+                          notifyByWhatsApp: false,
+                          recruiterNotes: recruiterNotesInput,
+                        });
+                        const subject = `Application Update: ${selectedCandidateDetail.jobTitle} — ${newStatusSelection}`;
+                        const body = `Hello ${selectedCandidateDetail.candidateName},\n\nYour application status for ${selectedCandidateDetail.jobTitle} has been updated to: ${newStatusSelection}.\n${recruiterNotesInput ? `\nNote: ${recruiterNotesInput}\n` : ''}\nBest regards,\nHiring Team`;
+                        const to = selectedCandidateDetail.candidateEmail ? encodeURIComponent(selectedCandidateDetail.candidateEmail) : '';
+                        window.location.href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+                      }}
+                      disabled={isUpdatingStatus}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      <Mail size={13} />
+                      <span>Email Draft</span>
+                    </button>
+                  </div>
+                  )
                 )}
               </div>
 
@@ -3107,8 +3260,8 @@ export default function HotLeads() {
               ) : (
                 /* Profile Tab */
                 <div className="space-y-5">
-                  {/* AI Match Overview Card */}
-                  {(() => {
+                  {/* AI Match Overview Card (Free Trial Only) */}
+                  {isTrialActive && (() => {
                     const match = getLeadMatchResult(selectedCandidateDetail);
                     if (!match) return null;
                     return (

@@ -2842,15 +2842,6 @@ export default function PublicJobSeekerUpload() {
                       <div className="space-y-3 sm:space-y-3.5 flex-1 flex flex-col">
                         {/* Top Header Badge Row */}
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold shadow-2xs flex items-center gap-1.5 shrink-0 ${
-                            isDisqualified 
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200' 
-                              : 'bg-[#D4F82C] text-[#111215] border border-[#8FB305]/30'
-                          }`}>
-                            {isDisqualified ? <Ban className="w-3.5 h-3.5 text-rose-600" /> : <Sparkles className="w-3.5 h-3.5 text-[#8FB305]" />}
-                            <span>{overallScore}% Match • {matchGrade}</span>
-                          </span>
-
                           <span className="text-[10px] font-mono font-bold px-2.5 py-0.5 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] text-[#575A51] shrink-0">
                             Code: {job.accessCode}
                           </span>
@@ -3058,9 +3049,6 @@ export default function PublicJobSeekerUpload() {
 
               <div className="space-y-2 pr-8">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#D4F82C] text-[#111215] border border-[#8FB305]/30">
-                    {selectedJobForModal.overallScore}% Match • {selectedJobForModal.matchGrade}
-                  </span>
                   <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] text-[#575A51]">
                     Code: {selectedJobForModal.job.accessCode}
                   </span>

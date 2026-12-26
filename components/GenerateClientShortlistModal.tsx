@@ -146,8 +146,9 @@ export default function GenerateClientShortlistModal({
             `Pre-screened talent with ${exp} years verified experience in ${finalJob}. Evaluated with AI match score of ${lead.matchScore || 85}%.`;
 
           let resumeUrl = lead.resumeUrl || lead.candidateDetails?.resumeUrl || '';
+          let enrollmentNumber = (lead as any).enrollmentNumber || lead.candidateDetails?.enrollmentNumber || '';
 
-          if ((!resumeUrl || skills.length === 0) && lead.candidateEmail) {
+          if ((!resumeUrl || skills.length === 0 || !enrollmentNumber) && lead.candidateEmail) {
             try {
               const cleanEmail = lead.candidateEmail.toLowerCase().trim();
               const qDump = query(collection(db, 'resumeDumpCandidates'), where('email', '==', cleanEmail));
@@ -160,6 +161,9 @@ export default function GenerateClientShortlistModal({
                 if (skills.length === 0) {
                   skills = dData.skills || dData.profile?.skills || [];
                 }
+                if (!enrollmentNumber) {
+                  enrollmentNumber = dData.enrollmentNumber || dData.profile?.enrollmentNumber || '';
+                }
               }
             } catch (err) {
               console.warn('Fallback resume resolution error:', err);
@@ -170,6 +174,7 @@ export default function GenerateClientShortlistModal({
             id: lead.id,
             applicationDocId: lead.applicationDocId || '',
             candidateId: lead.candidateId || '',
+            enrollmentNumber,
             candidateEmail: lead.candidateEmail || '',
             candidatePhone: lead.candidatePhone || '',
             candidateName: lead.candidateName,
@@ -404,9 +409,6 @@ ${agencyName}`;
                       <User size={13} className="text-slate-400" />
                       <span className="font-bold text-slate-800 dark:text-slate-200">
                         {lead.candidateName}
-                      </span>
-                      <span className="text-[11px] font-black text-emerald-600 dark:text-emerald-400 font-mono">
-                        {lead.matchScore || 85}% fit
                       </span>
                     </div>
                   ))}

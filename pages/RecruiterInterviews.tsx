@@ -7,6 +7,7 @@ import { UserPlus, Sparkles } from 'lucide-react';
 
 import { Interview } from '../types';
 import { useMessageBox } from '../components/MessageBox';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { createPortal } from 'react-dom';
 import { sendInterviewInvitations } from '../services/brevoService';
 import { sendWhatsAppMessage, sendInterviewWhatsAppInvite, buildWhatsAppInviteText, openWhatsAppWebInvite, formatPhoneForWhatsApp, sendBulkWhatsAppInvites, validatePhoneForWhatsApp } from '../services/waSenderService';
@@ -283,6 +284,7 @@ function getAISuggestedCandidatesForJob(job: any, candidates: any[], alreadyInvi
 
 const RecruiterInterviews: React.FC = () => {
   const { user, userProfile } = useAuth();
+  const { isTrialActive } = useFreeTrial();
   const { startBackgroundSend } = useBackgroundSend();
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1687,6 +1689,7 @@ const RecruiterInterviews: React.FC = () => {
                             <i className="fas fa-users text-xs"></i>
                             <span>Invited Candidates ({(selectedInterview.candidateEmails || []).length})</span>
                         </button>
+                        {isTrialActive && (
                         <button
                             type="button"
                             onClick={() => setInviteMode('ai_suggest')}
@@ -1699,6 +1702,7 @@ const RecruiterInterviews: React.FC = () => {
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>Suggest AI Candidates</span>
                         </button>
+                        )}
                     </div>
 
 
@@ -2059,7 +2063,7 @@ const RecruiterInterviews: React.FC = () => {
                     )}
 
                     {/* AI Candidate Suggestions Tab Panel */}
-                    {inviteMode === 'ai_suggest' && (
+                    {isTrialActive && inviteMode === 'ai_suggest' && (
                         <div className="space-y-3">
                             <div className="flex items-center justify-between p-3 bg-emerald-500/10 border border-emerald-500/30 rounded-[6px]">
                                 <div>
@@ -2125,6 +2129,7 @@ const RecruiterInterviews: React.FC = () => {
                                                 <div className="space-y-1 min-w-0 flex-1">
                                                     <div className="flex items-center gap-2 flex-wrap">
                                                         <span className="font-semibold text-slate-900 dark:text-white text-xs truncate">{cand.name}</span>
+                                                        {isTrialActive && (
                                                         <span className={`geist-small inline-flex items-center gap-1 rounded-[4px] px-2 py-0.5 font-bold text-[10px] ${
                                                             cand.matchScore >= 75
                                                                 ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
@@ -2134,6 +2139,7 @@ const RecruiterInterviews: React.FC = () => {
                                                         }`}>
                                                             {cand.matchScore >= 75 ? '🔥' : '⚡'} {cand.matchScore}% Match
                                                         </span>
+                                                        )}
                                                         {cand.experience && cand.experience !== 'N/A' && (
                                                             <span className="text-[10px] text-emerald-700 dark:text-[#83d0a3] bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-500/20 px-1.5 py-0.2 rounded font-mono">
                                                                 {cand.experience}
@@ -2171,9 +2177,9 @@ const RecruiterInterviews: React.FC = () => {
                                                             }
                                                             setParsedCandidates(prev => [
                                                                 ...prev.filter(c => c.email.toLowerCase() !== targetEmail.toLowerCase()),
-                                                                { email: targetEmail, phone: cand.phone || 'N/A', name: cand.name, experience: cand.experience, matchScore: `${cand.matchScore}%` }
+                                                                { email: targetEmail, phone: cand.phone || 'N/A', name: cand.name, experience: cand.experience, ...(isTrialActive ? { matchScore: `${cand.matchScore}%` } : {}) }
                                                             ]);
-                                                            messageBox.showSuccess(`Added "${cand.name}" (${cand.matchScore}% Match) to invite list!`);
+                                                            messageBox.showSuccess(isTrialActive ? `Added "${cand.name}" (${cand.matchScore}% Match) to invite list!` : `Added "${cand.name}" to invite list!`);
                                                         }
                                                     }}
                                                     disabled={isAdded}
@@ -2325,11 +2331,7 @@ const RecruiterInterviews: React.FC = () => {
                                                 }
                                             }
                                             
-                                            ScoreBadge = (
-                                                <div className={`mt-1 flex w-fit items-center gap-1.5 px-2 py-0.5 rounded-[4px] text-xs border ${badgeColor}`} title="AI Resume Match Score vs Job Description">
-                                                    <i className={icon}></i> Match: {parsedData.matchScore}%
-                                                </div>
-                                            );
+                                        ScoreBadge = null;
                                         }
 
                                         const candName = parsedData?.name && parsedData.name !== 'Candidate'

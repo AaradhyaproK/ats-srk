@@ -4,6 +4,7 @@ import {
   collection,
   query,
   where,
+  getDoc,
   getDocs,
   doc,
   onSnapshot,
@@ -62,6 +63,7 @@ interface ShortlistedCandidate {
   id: string;
   applicationDocId?: string;
   candidateId?: string;
+  enrollmentNumber?: string;
   candidateName: string;
   maskedName: string;
   candidateEmail?: string;
@@ -122,6 +124,9 @@ export default function ClientReviewPortal() {
 
   // Safe Blind Candidate Name Display (Never leaks personal name, contact, email or phone to client)
   const getCandidateDisplayName = (candidate: ShortlistedCandidate, index?: number) => {
+    if (candidate.enrollmentNumber && String(candidate.enrollmentNumber).trim()) {
+      return String(candidate.enrollmentNumber).trim();
+    }
     if (candidate.maskedName && /^candidate\s*#\d+/i.test(candidate.maskedName.trim())) {
       return candidate.maskedName;
     }
@@ -224,29 +229,44 @@ export default function ClientReviewPortal() {
 
             const rawCandidates: ShortlistedCandidate[] = Array.isArray(data.candidates) ? data.candidates : [];
 
-            // Enrich candidates dynamically with resumes and skills if missing
+            // Enrich candidates dynamically with resumes, skills, and enrollmentNumber if missing
             const enrichedCandidates = await Promise.all(
               rawCandidates.map(async (cand) => {
                 let resumeUrl = cand.resumeUrl || '';
                 let skills = cand.skills && cand.skills.length > 0 ? cand.skills : [];
+                let enrollmentNumber = cand.enrollmentNumber || '';
 
-                if ((!resumeUrl || skills.length === 0) && cand.candidateEmail) {
+                if ((!resumeUrl || skills.length === 0 || !enrollmentNumber) && (cand.candidateEmail || cand.candidateId)) {
                   try {
-                    const cleanEmail = cand.candidateEmail.toLowerCase().trim();
-                    const qDump = query(collection(db, 'resumeDumpCandidates'), where('email', '==', cleanEmail));
-                    const dumpSnap = await getDocs(qDump).catch(() => null);
+                    let dumpData: any = null;
+                    if (cand.candidateId) {
+                      const docSnap = await getDoc(doc(db, 'resumeDumpCandidates', cand.candidateId)).catch(() => null);
+                      if (docSnap && docSnap.exists()) {
+                        dumpData = docSnap.data();
+                      }
+                    }
+                    if (!dumpData && cand.candidateEmail) {
+                      const cleanEmail = cand.candidateEmail.toLowerCase().trim();
+                      const qDump = query(collection(db, 'resumeDumpCandidates'), where('email', '==', cleanEmail));
+                      const dumpSnap = await getDocs(qDump).catch(() => null);
+                      if (dumpSnap && !dumpSnap.empty) {
+                        dumpData = dumpSnap.docs[0].data();
+                      }
+                    }
 
-                    if (dumpSnap && !dumpSnap.empty) {
-                      const dumpData = dumpSnap.docs[0].data();
+                    if (dumpData) {
                       if (!resumeUrl) {
                         resumeUrl = dumpData.resumeUrl || dumpData.profile?.resumeUrl || dumpData.fileUrl || '';
                       }
                       if (skills.length === 0) {
                         skills = dumpData.skills || dumpData.profile?.skills || [];
                       }
+                      if (!enrollmentNumber) {
+                        enrollmentNumber = dumpData.enrollmentNumber || dumpData.profile?.enrollmentNumber || '';
+                      }
                     }
                   } catch (e) {
-                    console.warn('Fallback resume lookup error:', e);
+                    console.warn('Fallback resume/enrollment lookup error:', e);
                   }
                 }
 
@@ -254,6 +274,7 @@ export default function ClientReviewPortal() {
                   ...cand,
                   resumeUrl,
                   skills,
+                  enrollmentNumber,
                 };
               })
             );
@@ -932,47 +953,6 @@ export default function ClientReviewPortal() {
                             </p>
                           </div>
                         </div>
-
-                        {/* Match Score Radial Display */}
-                        <div className="flex items-center gap-2 sm:gap-2.5 bg-[#F8F9F5] dark:bg-[#101114] px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border border-[#E4E7DC] dark:border-white/10 shrink-0">
-                          <div className="relative w-9 h-9 sm:w-11 sm:h-11 flex items-center justify-center">
-                            <svg className="w-9 h-9 sm:w-11 sm:h-11 -rotate-90">
-                              <circle
-                                cx="50%"
-                                cy="50%"
-                                r="40%"
-                                stroke="currentColor"
-                                strokeWidth="3"
-                                fill="none"
-                                className="text-[#E4E7DC] dark:text-white/10"
-                              />
-                              <circle
-                                cx="50%"
-                                cy="50%"
-                                r="40%"
-                                stroke="currentColor"
-                                strokeWidth="3"
-                                fill="none"
-                                strokeDasharray={113}
-                                strokeDashoffset={113 - (113 * score) / 100}
-                                strokeLinecap="round"
-                                className={isHighMatch ? 'text-[#8FB305] dark:text-[#D4F82C]' : 'text-slate-700 dark:text-slate-300'}
-                              />
-                            </svg>
-                            <span className="absolute font-extrabold text-[11px] sm:text-xs font-mono text-[#111215] dark:text-[#F8F9F5]">
-                              {score}%
-                            </span>
-                          </div>
-                          <div className="hidden xs:block sm:block">
-                            <div className="flex items-center gap-1 font-bold text-[11px] sm:text-xs text-[#111215] dark:text-[#F8F9F5]">
-                              <Sparkles size={11} className="text-[#8FB305]" />
-                              <span>{candidate.matchGrade || 'Great Fit'}</span>
-                            </div>
-                            <span className="text-[9px] sm:text-[10px] text-[#73766C] dark:text-neutral-400 uppercase font-bold block">
-                              AI Fit Evaluation
-                            </span>
-                          </div>
-                        </div>
                       </div>
 
                       {/* Key Attributes Bento Grid */}
@@ -1219,7 +1199,6 @@ export default function ClientReviewPortal() {
                   <tr>
                     <th className="py-4 px-4">#</th>
                     <th className="py-4 px-4">Candidate</th>
-                    <th className="py-4 px-4">Match Score</th>
                     <th className="py-4 px-4">Experience</th>
                     <th className="py-4 px-4">Notice Period</th>
                     <th className="py-4 px-4">Location</th>
@@ -1241,12 +1220,6 @@ export default function ClientReviewPortal() {
                               "{candidate.clientFeedback}"
                             </div>
                           )}
-                        </td>
-                        <td className="py-4 px-4">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-[#D4F82C] text-[#111215] border border-[#8FB305]/30">
-                            <Sparkles size={11} className="text-[#8FB305]" />
-                            <span>{candidate.matchScore}%</span>
-                          </span>
                         </td>
                         <td className="py-4 px-4 text-[#575A51] dark:text-neutral-300 font-medium">
                           {candidate.experience || '3+'}
@@ -1572,10 +1545,6 @@ export default function ClientReviewPortal() {
                       <h4 className="font-bold text-base text-[#111215] dark:text-[#F8F9F5] truncate mt-0.5">
                         {getCandidateDisplayName(cand, idx)}
                       </h4>
-                      <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#D4F82C] text-[#111215] border border-[#8FB305]/30">
-                        <Sparkles size={11} className="text-[#8FB305]" />
-                        <span>{cand.matchScore}% Match • {cand.matchGrade}</span>
-                      </div>
                     </div>
 
                     <div className="space-y-2 text-xs border-t border-[#E4E7DC] dark:border-white/10 pt-3">

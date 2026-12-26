@@ -209,10 +209,19 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
   const [targetJobAlreadyApplied, setTargetJobAlreadyApplied] = useState<CandidateApplicationInfo | null>(null);
   const [useLegacyLogin, setUseLegacyLogin] = useState(false);
 
-  // Quick candidate profile fields in case candidate email has no prior resume
+  // Quick candidate profile fields in case candidate email has no prior resume (External Candidate Apply)
   const [quickName, setQuickName] = useState('');
   const [quickPhone, setQuickPhone] = useState('');
   const [quickEmail, setQuickEmail] = useState('');
+  const [quickLocation, setQuickLocation] = useState('');
+  const [quickExperience, setQuickExperience] = useState('');
+  const [quickEducation, setQuickEducation] = useState('');
+  const [quickGender, setQuickGender] = useState('Male');
+  const [quickCurrentTitle, setQuickCurrentTitle] = useState('');
+  const [quickSkills, setQuickSkills] = useState('');
+  const [quickCurrentSalary, setQuickCurrentSalary] = useState('');
+  const [quickExpectedSalary, setQuickExpectedSalary] = useState('');
+  const [quickNoticePeriod, setQuickNoticePeriod] = useState('Immediate');
   const [quickResumeFile, setQuickResumeFile] = useState<File | null>(null);
   const [isUploadingQuickResume, setIsUploadingQuickResume] = useState(false);
 
@@ -2990,6 +2999,19 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       const finalMatchScore = screenerEvaluation.enhancedMatchScore;
       const finalMatchGrade = finalMatchScore >= 80 ? 'Exceptional Match' : finalMatchScore >= 60 ? 'Strong Match' : 'Potential Match';
 
+      const isExternalCandidate = Boolean(!candidate && !autofetchedCandidate && (autofetchNotFound || quickName));
+      const parsedSkillsArr = quickSkills
+        ? quickSkills.split(',').map((s) => s.trim()).filter(Boolean)
+        : (autofetchedCandidate?.skills || candidate?.skills || []);
+      const resolvedLocation = (editForm.location || candidate?.location || autofetchedCandidate?.location || quickLocation || '').trim();
+      const resolvedExp = quickExperience !== '' ? Number(quickExperience) : (candidate?.totalExperienceYears ?? autofetchedCandidate?.totalExperienceYears ?? 0);
+      const resolvedEdu = (editForm.highestEducation || candidate?.highestEducation || autofetchedCandidate?.highestEducation || quickEducation || '').trim();
+      const resolvedGender = (candidate?.gender || autofetchedCandidate?.gender || quickGender || '').trim();
+      const resolvedTitle = (editForm.currentTitle || candidate?.currentTitle || autofetchedCandidate?.currentTitle || quickCurrentTitle || '').trim();
+      const resolvedCurSal = (candidate?.currentSalary || autofetchedCandidate?.currentSalary || quickCurrentSalary || '').trim();
+      const resolvedExpSal = (candidate?.expectedSalary || autofetchedCandidate?.expectedSalary || quickExpectedSalary || '').trim();
+      const resolvedNotice = (candidate?.noticePeriod || autofetchedCandidate?.noticePeriod || quickNoticePeriod || '').trim();
+
       // 1. Primary: Save to candidateApplications so it appears instantly in Candidate Responses / Hot Leads
       try {
         await addDoc(collection(db, 'candidateApplications'), {
@@ -2997,11 +3019,34 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           jobId: jobId,
           jobTitle,
           jobAccessCode: targetJob.accessCode || targetJob.jobNo || '',
-          candidateId: candidate?.id || autofetchedCandidate?.id || 'manual_candidate',
+          candidateId: candidate?.id || autofetchedCandidate?.id || `ext_${Date.now()}`,
           candidateName,
           candidateEmail,
           candidatePhone,
           resumeUrl,
+          isExternalCandidate,
+          candidateSource: isExternalCandidate ? 'external' : 'database',
+          location: resolvedLocation,
+          experience: resolvedExp,
+          highestEducation: resolvedEdu,
+          gender: resolvedGender,
+          currentTitle: resolvedTitle,
+          skills: parsedSkillsArr,
+          currentSalary: resolvedCurSal,
+          expectedSalary: resolvedExpSal,
+          noticePeriod: resolvedNotice,
+          candidateDetails: {
+            location: resolvedLocation,
+            experience: resolvedExp,
+            education: resolvedEdu,
+            gender: resolvedGender,
+            currentTitle: resolvedTitle,
+            skills: parsedSkillsArr,
+            currentSalary: resolvedCurSal,
+            expectedSalary: resolvedExpSal,
+            noticePeriod: resolvedNotice,
+            resumeUrl,
+          },
           recruiterUID: targetJob.recruiterUID || targetJob.createdBy?.uid || '',
           teamId: targetJob.teamId || '',
           matchScore: finalMatchScore,
@@ -3015,7 +3060,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           status: 'pending',
           appliedAt: serverTimestamp(),
           createdAt: serverTimestamp(),
-          source: 'Quick Apply'
+          source: isExternalCandidate ? 'External Candidate Apply' : 'Quick Apply'
         });
       } catch (appErr) {
         console.warn('candidateApplications save error:', appErr);
@@ -3032,6 +3077,17 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         candidateEmail,
         candidatePhone,
         resumeUrl,
+        isExternalCandidate,
+        candidateSource: isExternalCandidate ? 'external' : 'database',
+        location: resolvedLocation,
+        experience: resolvedExp,
+        highestEducation: resolvedEdu,
+        gender: resolvedGender,
+        currentTitle: resolvedTitle,
+        skills: parsedSkillsArr,
+        currentSalary: resolvedCurSal,
+        expectedSalary: resolvedExpSal,
+        noticePeriod: resolvedNotice,
         matchScore: finalMatchScore,
         enhancedMatchScore: finalMatchScore,
         matchGrade: finalMatchGrade,
@@ -3042,7 +3098,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         screenerSummary: screenerEvaluation.summary,
         status: 'Applied',
         appliedAt: serverTimestamp(),
-        source: 'Quick Apply'
+        source: isExternalCandidate ? 'External Candidate Apply' : 'Quick Apply'
       }).catch((err) => console.warn('Note: application collection save:', err));
 
       // 3. Register into interviews & jobs collection so recruiters see candidate in interview & job details
@@ -3051,6 +3107,17 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         email: candidateEmail,
         phone: candidatePhone,
         resumeUrl,
+        isExternalCandidate,
+        candidateSource: isExternalCandidate ? 'external' : 'database',
+        location: resolvedLocation,
+        experience: resolvedExp,
+        highestEducation: resolvedEdu,
+        gender: resolvedGender,
+        currentTitle: resolvedTitle,
+        skills: parsedSkillsArr,
+        currentSalary: resolvedCurSal,
+        expectedSalary: resolvedExpSal,
+        noticePeriod: resolvedNotice,
         appliedAt: new Date().toISOString(),
         status: 'interested',
         matchScore: finalMatchScore,
@@ -3059,7 +3126,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         screenerTotalCount: screenerEvaluation.totalCount,
         screenerScore: screenerEvaluation.screenerScore,
         screenerSummary: screenerEvaluation.summary,
-        source: 'quick_apply'
+        source: isExternalCandidate ? 'external_quick_apply' : 'quick_apply'
       };
 
       try {
@@ -4525,14 +4592,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               <ArrowLeft size={13} />
               <span className="hidden sm:inline">Back to</span> Home
             </Link>
-
-            <Link
-              to="/auth"
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold text-[#111215] dark:text-white bg-[#E4E7DC]/70 dark:bg-white/10 hover:bg-[#D4F82C] dark:hover:bg-[#D4F82C] hover:text-[#111215] dark:hover:text-[#111215] border border-[#E4E7DC] dark:border-white/10 transition-all shadow-2xs backdrop-blur-sm"
-            >
-              <span>Recruiter Desk</span>
-              <ArrowRight size={13} />
-            </Link>
           </div>
         </header>
 
@@ -5207,14 +5266,19 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         )}
                       </div>
                     ) : autofetchNotFound && emailInput && (emailInput.includes('@') || emailInput.replace(/\D/g, '').length >= 7) ? (
-                      /* ── Sub-Scenario 2: Profile not found in vault -> Quick Register ── */
+                      /* ── Sub-Scenario 2: Profile not found in vault -> External Candidate Registration ── */
                       <div className="p-4 rounded-2xl bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC] dark:border-white/10 space-y-3">
-                        <div className="flex items-center gap-2 text-xs font-bold text-[#111215] dark:text-white">
-                          <Sparkles size={14} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                          <span>Quick 10-Second Registration</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-bold text-[#111215] dark:text-white">
+                            <Sparkles size={14} className="text-[#8FB305] dark:text-[#D4F82C]" />
+                            <span>External Candidate Application</span>
+                          </div>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                            New Profile
+                          </span>
                         </div>
                         <p className="text-[11px] text-[#73766C] dark:text-neutral-400">
-                          We didn't find a prior profile for this {emailInput.includes('@') ? 'email' : 'contact number'}. Enter your details to complete your Quick Apply:
+                          We didn&apos;t find a prior profile for this {emailInput.includes('@') ? 'email' : 'contact number'}. Fill in the required details for <strong>{targetJobData?.title || 'this role'}</strong> to apply:
                         </p>
 
                         <div className="space-y-2">
@@ -5223,8 +5287,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                             required
                             value={quickName}
                             onChange={(e) => setQuickName(e.target.value)}
-                            placeholder="Your Full Name"
-                            className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215] dark:focus:border-[#D4F82C]"
+                            placeholder="Full Name *"
+                            className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215] dark:focus:border-[#D4F82C]"
                           />
                           {emailInput.includes('@') ? (
                             <input
@@ -5232,8 +5296,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                               required
                               value={quickPhone}
                               onChange={(e) => setQuickPhone(e.target.value)}
-                              placeholder="Your Mobile Phone Number"
-                              className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215] dark:focus:border-[#D4F82C]"
+                              placeholder="Mobile Phone Number *"
+                              className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215] dark:focus:border-[#D4F82C]"
                             />
                           ) : (
                             <input
@@ -5241,10 +5305,94 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                               required
                               value={quickEmail}
                               onChange={(e) => setQuickEmail(e.target.value)}
-                              placeholder="Your Email Address"
-                              className="w-full h-10 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215] dark:focus:border-[#D4F82C]"
+                              placeholder="Email Address *"
+                              className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215] dark:focus:border-[#D4F82C]"
                             />
                           )}
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              required
+                              value={quickLocation}
+                              onChange={(e) => setQuickLocation(e.target.value)}
+                              placeholder={`City / Location * ${targetJobData?.location ? `(e.g. ${targetJobData.location})` : ''}`}
+                              className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215]"
+                            />
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              required
+                              value={quickExperience}
+                              onChange={(e) => setQuickExperience(e.target.value)}
+                              placeholder="Experience (Years, 0 = Fresher) *"
+                              className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215]"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              required
+                              value={quickEducation}
+                              onChange={(e) => setQuickEducation(e.target.value)}
+                              placeholder={`Education * ${targetJobData?.education ? `(e.g. ${targetJobData.education})` : ''}`}
+                              className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215]"
+                            />
+                            <select
+                              value={quickGender}
+                              onChange={(e) => setQuickGender(e.target.value)}
+                              className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white focus:outline-none focus:border-[#111215]"
+                            >
+                              <option value="Male">Gender: Male</option>
+                              <option value="Female">Gender: Female</option>
+                              <option value="Other">Gender: Other</option>
+                            </select>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={quickCurrentTitle}
+                            onChange={(e) => setQuickCurrentTitle(e.target.value)}
+                            placeholder="Current Role / Designation (e.g. Quality Engineer)"
+                            className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215]"
+                          />
+
+                          <input
+                            type="text"
+                            value={quickSkills}
+                            onChange={(e) => setQuickSkills(e.target.value)}
+                            placeholder="Key Skills (comma separated)"
+                            className="w-full h-9 px-3 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215]"
+                          />
+
+                          <div className="grid grid-cols-3 gap-2">
+                            <input
+                              type="text"
+                              value={quickCurrentSalary}
+                              onChange={(e) => setQuickCurrentSalary(e.target.value)}
+                              placeholder="Current CTC"
+                              className="w-full h-9 px-2.5 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215]"
+                            />
+                            <input
+                              type="text"
+                              value={quickExpectedSalary}
+                              onChange={(e) => setQuickExpectedSalary(e.target.value)}
+                              placeholder="Expected CTC"
+                              className="w-full h-9 px-2.5 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white placeholder-[#73766C]/60 focus:outline-none focus:border-[#111215]"
+                            />
+                            <select
+                              value={quickNoticePeriod}
+                              onChange={(e) => setQuickNoticePeriod(e.target.value)}
+                              className="w-full h-9 px-2 rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 text-xs text-[#111215] dark:text-white focus:outline-none focus:border-[#111215]"
+                            >
+                              <option value="Immediate">Immediate</option>
+                              <option value="15 Days">15 Days</option>
+                              <option value="30 Days">30 Days</option>
+                              <option value="60 Days">60 Days</option>
+                            </select>
+                          </div>
 
                           {/* Quick Resume Upload Drop */}
                           <label className="flex items-center justify-between p-2.5 rounded-xl border border-dashed border-[#E4E7DC] dark:border-white/20 hover:border-[#111215] dark:hover:border-[#D4F82C] bg-white dark:bg-[#15161A] cursor-pointer transition-all text-xs">
@@ -5271,7 +5419,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
                         <button
                           type="button"
-                          disabled={!quickName}
+                          disabled={!quickName.trim() || (!quickPhone.trim() && !quickEmail.trim()) || !quickLocation.trim() || !quickEducation.trim() || quickExperience === ''}
                           onClick={() => openQuickApplyModal(targetJobData)}
                           className="w-full h-11 rounded-2xl bg-[#D4F82C] hover:bg-[#C2E820] text-[#111215] font-black text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
                         >
@@ -8806,10 +8954,12 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   <div className="flex items-start justify-between gap-3 px-6 py-5 border-b border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] shrink-0">
                     <div className="space-y-1.5 pr-2">
                       <div className="flex flex-wrap items-center gap-2">
+                        {isTrialActive && (
                         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#D4F82C] text-[#111215] border border-[#8FB305]/30">
                           <Sparkles size={12} className="text-[#8FB305]" />
                           <span>{overallScore}% Match • {matchGrade}</span>
                         </span>
+                        )}
 
                         <button
                           type="button"

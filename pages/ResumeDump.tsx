@@ -643,7 +643,7 @@ const ResumeDump: React.FC = () => {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
   const [copiedInviteLink, setCopiedInviteLink] = useState(false);
   const [copiedUploadPortalLink, setCopiedUploadPortalLink] = useState(false);
-  const [inviteDeliveryMode, setInviteDeliveryMode] = useState<'both' | 'whatsapp_api' | 'whatsapp_web' | 'email'>('both');
+  const [inviteDeliveryMode, setInviteDeliveryMode] = useState<'both' | 'whatsapp_api' | 'whatsapp_web' | 'email' | 'email_draft'>(isTrialActive ? 'both' : 'whatsapp_web');
   const [isSendingInvites, setIsSendingInvites] = useState(false);
   const [sendingProgressMsg, setSendingProgressMsg] = useState('');
 
@@ -2662,18 +2662,23 @@ const ResumeDump: React.FC = () => {
                   </button>
                 </div>
               </div>
+              </>
+              )}
 
               {/* Action Button */}
               <button
                 type="button"
-                onClick={() => setIsInviteModalOpen(true)}
+                onClick={() => {
+                  if (!isTrialActive && (inviteDeliveryMode === 'both' || inviteDeliveryMode === 'whatsapp_api' || inviteDeliveryMode === 'email')) {
+                    setInviteDeliveryMode('whatsapp_web');
+                  }
+                  setIsInviteModalOpen(true);
+                }}
                 className="geist-caption inline-flex h-8 items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white font-extrabold text-xs px-4 shadow-sm transition-all cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
               >
                 <Send size={12} strokeWidth={2.5} />
-                <span>Send ({inviteDeliveryMode === 'both' ? 'Both' : inviteDeliveryMode === 'email' ? 'Email' : 'WhatsApp'}) &rarr;</span>
+                <span>{isTrialActive ? `Send (${inviteDeliveryMode === 'both' ? 'Both' : inviteDeliveryMode === 'email' ? 'Email' : 'WhatsApp'}) →` : 'Invite Selected →'}</span>
               </button>
-              </>
-              )}
             </div>
           </div>
         )}
@@ -3060,6 +3065,7 @@ const ResumeDump: React.FC = () => {
                           </span>
                         )}
                         {candidate.enrollmentStatus === 'pending_signature' && candidate.signatureToken && (
+                          <>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -3073,6 +3079,27 @@ const ResumeDump: React.FC = () => {
                           >
                             Copy Sign Link
                           </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const link = `${window.location.origin}/enrollment-sign/${candidate.signatureToken}`;
+                              const rawPhone = String((candidate as any).whatsappNo || candidate.phone || '').replace(/\D/g, '');
+                              const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+                              const msg = `Hello ${candidate.name || 'Candidate'},\n\nYour registration with SRK Training Centre & Job Placement is ready.\nEnrollment Number: ${candidate.enrollmentNumber || ''}\n\nPlease complete your Enrollment Consent Signature using this unique link to activate your ID and log in:\n${link}\n\nThank you!`;
+                              window.open(
+                                waPhone
+                                  ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(msg)}`
+                                  : `https://wa.me/?text=${encodeURIComponent(msg)}`,
+                                '_blank'
+                              );
+                            }}
+                            className="inline-flex items-center rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold hover:bg-emerald-200 cursor-pointer"
+                            title="Send signature link directly via WhatsApp Web"
+                          >
+                            WA Sign
+                          </button>
+                          </>
                         )}
                         {candidate.enrollmentConsentPdfUrl && (
                           <a
@@ -3970,8 +3997,11 @@ const ResumeDump: React.FC = () => {
                 <div>
                   <label className="block geist-label uppercase text-gray-600 dark:text-[#6b7280] mb-1.5 font-medium flex items-center justify-between">
                     <span>Invite Delivery Method</span>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold uppercase">API + Web Options</span>
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold uppercase">
+                      {isTrialActive ? 'API + Web Options' : 'Manual Options (WhatsApp Web & Email Draft)'}
+                    </span>
                   </label>
+                  {isTrialActive ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <button
                       type="button"
@@ -4037,6 +4067,41 @@ const ResumeDump: React.FC = () => {
                       <p className="text-[10px] opacity-75 leading-tight">Open Web App</p>
                     </button>
                   </div>
+                  ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setInviteDeliveryMode('whatsapp_web')}
+                      className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                        inviteDeliveryMode === 'whatsapp_web'
+                          ? 'bg-emerald-500/10 border-emerald-500 text-emerald-700 dark:text-emerald-300 font-bold shadow-sm'
+                          : 'bg-white dark:bg-white/[0.03] border-gray-200 dark:border-white/[0.1] text-slate-700 dark:text-gray-300 hover:border-gray-300 dark:hover:border-white/20'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-bold mb-0.5">
+                        <ExternalLink size={13} className="text-emerald-500 shrink-0" />
+                        <span>WhatsApp Web</span>
+                      </div>
+                      <p className="text-[10px] opacity-75 leading-tight">Open WhatsApp Web &amp; send manually</p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setInviteDeliveryMode('email_draft')}
+                      className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                        inviteDeliveryMode === 'email_draft'
+                          ? 'bg-blue-500/10 border-blue-500 text-blue-700 dark:text-blue-300 font-bold shadow-sm'
+                          : 'bg-white dark:bg-white/[0.03] border-gray-200 dark:border-white/[0.1] text-slate-700 dark:text-gray-300 hover:border-gray-300 dark:hover:border-white/20'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-bold mb-0.5">
+                        <Mail size={13} className="text-blue-500 shrink-0" />
+                        <span>Email (Create Draft)</span>
+                      </div>
+                      <p className="text-[10px] opacity-75 leading-tight">Opens email draft to send manually</p>
+                    </button>
+                  </div>
+                  )}
                 </div>
 
                 {/* 3. Candidate Selection Summary */}
@@ -4172,6 +4237,36 @@ const ResumeDump: React.FC = () => {
                         let waSentCount = 0;
                         let emailSentCount = 0;
                         let waErrorMsg = '';
+
+                        if (inviteDeliveryMode === 'email_draft') {
+                          const emails = targetCandidates
+                            .map((c) => c.email)
+                            .filter((e): e is string => Boolean(e && e.includes('@') && !e.endsWith('@whatsapp.local')));
+                          const firstCand = targetCandidates[0];
+                          const candJobLink = firstCand?.email ? `${interviewLink}&email=${encodeURIComponent(firstCand.email)}` : interviewLink;
+                          const bodyText = getHighIntentJobInviteMessage({
+                            candidateName: targetCandidates.length === 1 ? (firstCand?.name || 'Candidate') : 'Candidate',
+                            jobTitle,
+                            jobLink: candJobLink,
+                            location: activeSelectedJob.location || activeSelectedJob.city,
+                            experience: activeSelectedJob.experience,
+                            salary: activeSelectedJob.salary,
+                            qualification: activeSelectedJob.qualification || activeSelectedJob.education,
+                            employmentType: activeSelectedJob.employmentType,
+                            skills: activeSelectedJob.skills,
+                            description: activeSelectedJob.description,
+                            recruiterName: userProfile?.name || 'Recruiting Desk',
+                            recruiterPhone: (userProfile as any)?.phone || '9511779317',
+                          });
+                          const subject = `Job Opportunity: ${jobTitle}`;
+                          const toParam = emails.length === 1 ? encodeURIComponent(emails[0]) : '';
+                          const bccParam = emails.length > 1 ? `&bcc=${encodeURIComponent(emails.join(','))}` : '';
+                          window.location.href = `mailto:${toParam}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyText)}${bccParam}`;
+                          messageBox.showSuccess('Email draft opened in your mail app! Please review and send manually.');
+                          setIsInviteModalOpen(false);
+                          setSelectedCandidateIds([]);
+                          return;
+                        }
 
                         if (inviteDeliveryMode === 'whatsapp_web') {
                           const targetCand = targetCandidates[0];

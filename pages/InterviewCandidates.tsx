@@ -1716,9 +1716,6 @@ const InterviewCandidates: React.FC = () => {
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
                               <h4 className="geist-caption font-bold text-white truncate">{candidate.name || 'Candidate'}</h4>
-                              <span className="geist-small rounded-full border border-blue-500/40 bg-blue-500/10 px-2.5 py-0.5 text-[11px] font-bold text-blue-400">
-                                {candidate.matchScore}% Match
-                              </span>
                               {(candidate as any).openToApply !== false && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-400 shadow-xs">
                                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />

@@ -339,7 +339,7 @@ const RecruiterAllJobs: React.FC = () => {
   }, [invitingJob]);
 
   // Invite candidate state
-  const [inviteMode, setInviteMode] = useState<'bulk' | 'invited' | 'ai_suggest'>('ai_suggest');
+  const [inviteMode, setInviteMode] = useState<'bulk' | 'invited' | 'ai_suggest'>(isTrialActive ? 'ai_suggest' : 'bulk');
   const [candidateEmailsInput, setCandidateEmailsInput] = useState('');
   const [inviteEmailsList, setInviteEmailsList] = useState<string[]>([]);
   const [parsedCandidates, setParsedCandidates] = useState<{ email: string; phone: string; name?: string; experience?: string }[]>([]);
@@ -3157,6 +3157,7 @@ const RecruiterAllJobs: React.FC = () => {
 
           {/* Bento Tab Selector */}
           <div className="flex items-center gap-1.5 p-1.5 bg-[#E4E7DC]/70 rounded-2xl flex-wrap">
+            {isTrialActive && (
             <button
               type="button"
               onClick={() => setInviteMode('ai_suggest')}
@@ -3169,6 +3170,7 @@ const RecruiterAllJobs: React.FC = () => {
               <Sparkles className="w-3.5 h-3.5" />
               <span>Suggest AI Candidates</span>
             </button>
+            )}
 
             <button
               type="button"
@@ -3598,6 +3600,7 @@ const RecruiterAllJobs: React.FC = () => {
                       <p className="font-bold text-[#111215]">No candidates invited yet for this job opening.</p>
                       <p className="text-[11px] text-[#73766C]">Use the "Suggest AI Candidates" or "Add / Bulk Import" tabs above to invite candidates.</p>
                       <div className="flex items-center justify-center gap-2 pt-1">
+                        {isTrialActive && (
                         <button
                           type="button"
                           onClick={() => setInviteMode('ai_suggest')}
@@ -3605,6 +3608,7 @@ const RecruiterAllJobs: React.FC = () => {
                         >
                           Suggest AI Candidates
                         </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setInviteMode('bulk')}
@@ -3754,7 +3758,7 @@ const RecruiterAllJobs: React.FC = () => {
               )}
 
               {/* AI Candidate Suggestions Tab Panel */}
-              {inviteMode === 'ai_suggest' && (
+              {isTrialActive && inviteMode === 'ai_suggest' && (
                 <div className="space-y-3.5">
                   <div className="flex items-center justify-between p-4 bg-white border border-[#E4E7DC] rounded-2xl flex-wrap gap-3 shadow-sm">
                     <div>
@@ -3928,7 +3932,7 @@ const RecruiterAllJobs: React.FC = () => {
               )}
 
               {/* Delivery Channels Bento Card (Free Trial Only) */}
-              {isTrialActive && (
+              {isTrialActive ? (
               <div className="p-5 bg-white border border-[#E4E7DC] rounded-2xl space-y-3 shadow-sm">
                 <span className="text-[11px] uppercase font-bold text-[#73766C] block tracking-wider">
                   INVITATION DELIVERY CHANNELS:
@@ -4009,6 +4013,50 @@ const RecruiterAllJobs: React.FC = () => {
                     </p>
                   </div>
                 )}
+              </div>
+              ) : (
+              <div className="p-5 bg-white border border-[#E4E7DC] rounded-2xl space-y-3 shadow-sm">
+                <span className="text-[11px] uppercase font-bold text-[#73766C] block tracking-wider">
+                  MANUAL INVITE OPTIONS (WHATSAPP WEB / EMAIL DRAFT):
+                </span>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const link = `${window.location.origin}/candidate?job=${invitingJob.id}`;
+                      const firstCand = parsedCandidates[0] || { name: 'Candidate', phone: '' };
+                      const rawPhone = String(firstCand.phone || '').replace(/\D/g, '');
+                      const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+                      const msg = `Hello ${firstCand.name || 'Candidate'},\n\nYou are invited to apply for the ${invitingJob.title} position.\nApply here: ${link}\n\nBest regards,\nHiring Team`;
+                      window.open(
+                        waPhone
+                          ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(msg)}`
+                          : `https://wa.me/?text=${encodeURIComponent(msg)}`,
+                        '_blank'
+                      );
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 text-xs font-bold cursor-pointer shadow-xs"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Send via WhatsApp Web</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const link = `${window.location.origin}/candidate?job=${invitingJob.id}`;
+                      const emails = inviteEmailsList.filter((e) => e.includes('@'));
+                      const subject = `Job Opportunity: ${invitingJob.title}`;
+                      const body = `Hello,\n\nYou are invited to apply for the ${invitingJob.title} position.\nApply here: ${link}\n\nBest regards,\nHiring Team`;
+                      const toParam = emails.length === 1 ? encodeURIComponent(emails[0]) : '';
+                      const bccParam = emails.length > 1 ? `&bcc=${encodeURIComponent(emails.join(','))}` : '';
+                      window.location.href = `mailto:${toParam}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}${bccParam}`;
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 text-xs font-bold cursor-pointer shadow-xs"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Create Email Draft</span>
+                  </button>
+                </div>
               </div>
               )}
 

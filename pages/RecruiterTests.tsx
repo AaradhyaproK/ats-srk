@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { parseCandidateDocument, parseBulkCandidateTextInput } from '../services/candidateFileParser';
 import { useMessageBox } from '../components/MessageBox';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { useCompanyRateLimits } from '../hooks/useRecruiterRateLimits';
 import { getRateLimitReachedMessage, isRateLimitReached, RateLimitResource } from '../services/rateLimitService';
 import { sendAssessmentEmailInvitations } from '../services/sesService';
@@ -137,6 +138,7 @@ export const isTestActive = (test: any): boolean => {
 
 const RecruiterTests: React.FC = () => {
   const { userProfile } = useAuth();
+  const { isTrialActive } = useFreeTrial();
   const [tests, setTests] = useState<any[]>([]);
   const [submissionsMap, setSubmissionsMap] = useState<Record<string, any[]>>({});
   const [loading, setLoading] = useState(true);
@@ -1626,6 +1628,7 @@ const RecruiterTests: React.FC = () => {
 
               {/* Bento Tab Selector */}
               <div className="flex items-center gap-1.5 p-1.5 bg-[#E4E7DC]/60 dark:bg-white/5 rounded-2xl flex-wrap">
+                {isTrialActive && (
                 <button
                   type="button"
                   onClick={() => setInviteMode('ai_suggest')}
@@ -1638,6 +1641,7 @@ const RecruiterTests: React.FC = () => {
                   <Sparkles className="w-3.5 h-3.5 text-[#111215]" />
                   <span>Suggest AI Candidates</span>
                 </button>
+                )}
 
                 <button
                   type="button"
@@ -1667,7 +1671,7 @@ const RecruiterTests: React.FC = () => {
               </div>
 
               {/* TAB 1: AI Suggested Candidates */}
-              {inviteMode === 'ai_suggest' && (
+              {isTrialActive && inviteMode === 'ai_suggest' && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-xs font-bold text-[#111215] dark:text-white">
@@ -1727,9 +1731,11 @@ const RecruiterTests: React.FC = () => {
                                 <span className="text-xs font-bold text-[#111215] dark:text-white truncate">
                                   {cand.name}
                                 </span>
+                                {isTrialActive && (
                                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-bold">
                                   {cand.matchScore}% Match
                                 </span>
+                                )}
                                 {cand.experienceYears > 0 && (
                                   <span className="text-[10px] text-[#73766C] dark:text-neutral-400">
                                     • {cand.experienceYears}y exp

@@ -1301,7 +1301,8 @@ export default function KanbanPipeline() {
               )}
             </div>
 
-            {/* Min Match Score Filter */}
+            {/* Min Match Score Filter (Free Trial Only) */}
+            {isTrialActive && (
             <div className="relative shrink-0">
               <select
                 value={minScoreFilter}
@@ -1318,6 +1319,7 @@ export default function KanbanPipeline() {
                 <option value="90">★ 90%+ Match</option>
               </select>
             </div>
+            )}
 
             {/* Archived / Rejected Column Toggle */}
             <button
@@ -1578,7 +1580,8 @@ export default function KanbanPipeline() {
                                   </div>
                                 </div>
 
-                                {/* Dynamic AI Match Score Badge */}
+                                {/* Dynamic AI Match Score Badge (Free Trial Only) */}
+                                {isTrialActive && (
                                 <span
                                   className={`text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
                                     score >= 80
@@ -1591,6 +1594,7 @@ export default function KanbanPipeline() {
                                 >
                                   {score}% Fit
                                 </span>
+                                )}
                               </div>
 
                               {/* Candidate Meta Info: Experience & Notice */}

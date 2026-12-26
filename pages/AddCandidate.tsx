@@ -149,6 +149,7 @@ export const AddCandidate: React.FC = () => {
   const [lastSavedCandidate, setLastSavedCandidate] = useState<{
     name: string;
     email: string;
+    phone?: string;
     id?: string;
     enrollmentNumber?: string;
     signatureLink?: string;
@@ -316,6 +317,7 @@ export const AddCandidate: React.FC = () => {
       setLastSavedCandidate({
         name: parsedCandidate.name || 'Candidate',
         email: parsedCandidate.email || '',
+        phone: parsedCandidate.whatsappNo || parsedCandidate.phone || '',
         id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined,
         enrollmentNumber,
         signatureLink: getEnrollmentSignatureLink(signatureToken)
@@ -462,6 +464,7 @@ export const AddCandidate: React.FC = () => {
       setLastSavedCandidate({
         name: manualForm.name,
         email: manualForm.email,
+        phone: manualForm.whatsappNo || manualForm.phone || '',
         id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined,
         enrollmentNumber,
         signatureLink: getEnrollmentSignatureLink(signatureToken)
@@ -752,6 +755,22 @@ export const AddCandidate: React.FC = () => {
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rawPhone = String(lastSavedCandidate.phone || '').replace(/\D/g, '');
+                      const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
+                      const msg = `Hello ${lastSavedCandidate.name || 'Candidate'},\n\nYour registration with SRK Training Centre & Job Placement is ready.\nEnrollment Number: ${lastSavedCandidate.enrollmentNumber || ''}\n\nPlease complete your Enrollment Consent Signature using this unique link to activate your ID and log in:\n${lastSavedCandidate.signatureLink}\n\nThank you!`;
+                      const url = waPhone
+                        ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(msg)}`
+                        : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                      window.open(url, '_blank');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Send via WhatsApp Web</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
