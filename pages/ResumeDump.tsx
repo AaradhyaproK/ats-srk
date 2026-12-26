@@ -8,6 +8,7 @@ import { Award, Ban, Building2, Clock, Edit3, Filter, GraduationCap, MapPin, Plu
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useMessageBox } from '../components/MessageBox';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { LocationCityInput } from '../components/LocationCityInput';
 import { EducationInput } from '../components/EducationInput';
 import { ALL_EDUCATION_DEGREES, EDUCATION_QUALIFICATIONS, EDUCATION_SPECIALIZATIONS, EducationQualification } from '../data/allEducationDegrees';
@@ -23,11 +24,8 @@ import { sendBulkWhatsAppInvites } from '../services/waSenderService';
 import { sendInterviewInvitations } from '../services/sesService';
 import { logTeamActivity } from '../services/auditService';
 import { dedupeCandidatesByIdentity } from '../services/candidateIdentity';
-import { deleteFileFromS3ByUrl } from '../services/s3Service';
+import { deleteFromCloudinaryByUrls } from '../services/api';
 import { MorphResumeModal } from '../components/MorphResumeModal';
-import { CandidateAiVoiceScreeningSection } from '../components/aiscreening/CandidateAiVoiceScreeningSection';
-import { AiScreeningTab } from '../components/aiscreening/AiScreeningTab';
-import { AiScreeningRecord } from '../types';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
@@ -580,6 +578,7 @@ const readResumeText = async (file: File) => {
 const ResumeDump: React.FC = () => {
   const { user, userProfile } = useAuth();
   const messageBox = useMessageBox();
+  const { isTrialActive } = useFreeTrial();
   const [candidates, setCandidates] = useState<ResumeDumpCandidate[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -621,15 +620,11 @@ const ResumeDump: React.FC = () => {
   const [dateFilter, setDateFilter] = useState<string>('all');
   const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
   const [skillsPanelCandidate, setSkillsPanelCandidate] = useState<ResumeDumpCandidate | null>(null);
-  const [skillsPanelTab, setSkillsPanelTab] = useState<'profile' | 'ai_screening'>('profile');
-  const [selectedAiScreeningId, setSelectedAiScreeningId] = useState<string | undefined>(undefined);
-  const [panelAiScreenings, setPanelAiScreenings] = useState<AiScreeningRecord[]>([]);
+  const [skillsPanelTab, setSkillsPanelTab] = useState<'profile'>('profile');
   const [previewResumeCandidate, setPreviewResumeCandidate] = useState<ResumeDumpCandidate | null>(null);
 
   useEffect(() => {
     setSkillsPanelTab('profile');
-    setSelectedAiScreeningId(undefined);
-    setPanelAiScreenings([]);
   }, [skillsPanelCandidate?.id]);
   const [morphResumeCandidate, setMorphResumeCandidate] = useState<ResumeDumpCandidate | null>(null);
 
@@ -1342,6 +1337,7 @@ const ResumeDump: React.FC = () => {
       if (term) {
         const matchSearch =
           (candidate.name || '').toLowerCase().includes(term) ||
+          (candidate.enrollmentNumber || '').toLowerCase().includes(term) ||
           (candidate.email || '').toLowerCase().includes(term) ||
           (candidate.phone || '').toLowerCase().includes(term) ||
           (candidate.currentTitle || '').toLowerCase().includes(term) ||
@@ -1939,11 +1935,12 @@ const ResumeDump: React.FC = () => {
         }
       }
 
-      // 3. Delete candidate resume file from Amazon S3 Bucket / Cloudinary storage
-      if (candidate.resumeUrl) {
-        console.log(`[Resume Dump] Deleting S3/Cloudinary resume file for ${candidate.name || candidate.email}...`);
-        await deleteFileFromS3ByUrl(candidate.resumeUrl).catch((err) => console.warn("S3 delete notice:", err));
-      }
+      // 3. Delete candidate resume, consent PDF & photo from Cloudinary
+      await deleteFromCloudinaryByUrls([
+        candidate.resumeUrl,
+        (candidate as any).enrollmentConsentPdfUrl,
+        (candidate as any).photoUrl,
+      ]).catch((err) => console.warn('Cloudinary delete notice:', err));
 
       // 4. Log audit event
       const creatorInfo = {
@@ -1956,7 +1953,7 @@ const ResumeDump: React.FC = () => {
       logTeamActivity(
         teamId,
         'candidate_deleted',
-        `Deleted candidate "${candidate.name || candidate.email}" and removed resume file from S3`,
+        `Deleted candidate "${candidate.name || candidate.email}" from Resume Dump`,
         creatorInfo
       );
     } catch (error) {
@@ -1969,7 +1966,7 @@ const ResumeDump: React.FC = () => {
 
   const confirmDeleteCandidate = (candidate: ResumeDumpCandidate) => {
     messageBox.showConfirm(
-      `Delete ${candidate.name || candidate.email} from Resume Dump? This permanently deletes the stored candidate record and deletes their resume file from S3 storage.`,
+      `Delete ${candidate.name || candidate.email} from Resume Dump? This permanently deletes the stored candidate record.`,
       () => deleteCandidate(candidate),
       'Delete candidate'
     );
@@ -2616,7 +2613,9 @@ const ResumeDump: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-3 flex-wrap">
-              {/* Delivery Channel Chooser */}
+              {/* Delivery Channel Chooser (Free Trial Only) */}
+              {isTrialActive && (
+              <>
               <div className="flex items-center gap-1.5">
                 <span className="text-xs text-gray-400 font-medium hidden sm:inline">Send via:</span>
                 <div className="inline-flex items-center p-0.5 rounded-lg bg-white/10 dark:bg-white/[0.06] border border-white/10">
@@ -2671,6 +2670,8 @@ const ResumeDump: React.FC = () => {
                 <Send size={12} strokeWidth={2.5} />
                 <span>Send ({inviteDeliveryMode === 'both' ? 'Both' : inviteDeliveryMode === 'email' ? 'Email' : 'WhatsApp'}) &rarr;</span>
               </button>
+              </>
+              )}
             </div>
           </div>
         )}
@@ -2678,7 +2679,8 @@ const ResumeDump: React.FC = () => {
         {/* Row 2: Secondary / Advanced Naukri Recruiter Filters */}
         {showMoreFilters && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-200 dark:border-white/[0.08] animate-in fade-in duration-150">
-            {/* Match Score Filter */}
+            {/* Match Score Filter (Free Trial Only) */}
+            {isTrialActive && (
             <div className="flex items-center gap-1 shrink-0">
               <Sparkles size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
               <select
@@ -2692,6 +2694,7 @@ const ResumeDump: React.FC = () => {
                 <option value="30+">Fair Match (30%+)</option>
               </select>
             </div>
+            )}
 
             {/* 1. Education Qualification Filter Selector */}
             <div className="flex items-center gap-1 shrink-0">
@@ -3005,7 +3008,7 @@ const ResumeDump: React.FC = () => {
                       />
                     </th>
                     <th className="whitespace-nowrap px-3 py-3 text-left uppercase text-[10px] tracking-wider font-semibold text-[#73766C] border-b border-[#E4E7DC]">Candidate</th>
-                    {selectedJobId !== 'all' && (
+                    {selectedJobId !== 'all' && isTrialActive && (
                       <th className="whitespace-nowrap px-3 py-3 text-left uppercase text-[10px] tracking-wider font-semibold text-[#73766C] border-b border-[#E4E7DC]">Match Score</th>
                     )}
                     <th className="whitespace-nowrap px-3 py-3 text-left uppercase text-[10px] tracking-wider font-semibold text-[#73766C] border-b border-[#E4E7DC]">Phone & Email</th>
@@ -3045,10 +3048,42 @@ const ResumeDump: React.FC = () => {
                       />
                     </td>
                     <td className="px-3 py-1.5">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <div className="geist-caption max-w-[280px] truncate text-xs font-bold text-slate-900 dark:text-white" title={candidate.name}>
                           {candidate.name || 'Unknown Candidate'}
                         </div>
+                        {candidate.enrollmentNumber && (
+                          <span className="inline-flex items-center rounded-full bg-[#111215] text-[#D4F82C] px-2 py-0.5 text-[10px] font-mono font-bold">
+                            {candidate.enrollmentNumber}
+                          </span>
+                        )}
+                        {candidate.enrollmentStatus === 'pending_signature' && candidate.signatureToken && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const link = `${window.location.origin}/enrollment-sign/${candidate.signatureToken}`;
+                              navigator.clipboard.writeText(link);
+                              messageBox.showSuccess(`Signature link copied for ${candidate.enrollmentNumber || candidate.name}!`);
+                            }}
+                            className="inline-flex items-center rounded-full bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 text-[10px] font-bold hover:bg-amber-200 cursor-pointer"
+                            title="Copy unique enrollment signature link"
+                          >
+                            Copy Sign Link
+                          </button>
+                        )}
+                        {candidate.enrollmentConsentPdfUrl && (
+                          <a
+                            href={candidate.enrollmentConsentPdfUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold hover:bg-emerald-200"
+                            title="View signed enrollment consent PDF"
+                          >
+                            Consent PDF
+                          </a>
+                        )}
                       </div>
                       <div className="geist-small mt-0.5 max-w-[280px] truncate text-[11px] text-gray-600 dark:text-[#9ca3af]" title={candidate.currentTitle}>
                         {candidate.currentTitle || 'Candidate Profile'}
@@ -3083,7 +3118,7 @@ const ResumeDump: React.FC = () => {
                       })()}
                     </td>
 
-                    {selectedJobId !== 'all' && (
+                    {selectedJobId !== 'all' && isTrialActive && (
                       <td className="px-3 py-1.5 whitespace-nowrap">
                         <div className="flex flex-col gap-0.5">
                           <span
@@ -3502,81 +3537,10 @@ const ResumeDump: React.FC = () => {
                 >
                   Candidate Profile &amp; Resume
                 </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={skillsPanelTab === 'ai_screening'}
-                  onClick={() => setSkillsPanelTab('ai_screening')}
-                  className={`py-2.5 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    skillsPanelTab === 'ai_screening'
-                      ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-                      : 'border-transparent text-gray-500 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Phone size={12} />
-                  <span>AI Screening</span>
-                  {panelAiScreenings.length > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                      {panelAiScreenings.length}
-                    </span>
-                  )}
-                </button>
               </div>
 
               {/* Modal Body */}
               <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
-                {skillsPanelTab === 'ai_screening' ? (
-                  <AiScreeningTab
-                    candidateId={skillsPanelCandidate.id}
-                    candidateEmail={skillsPanelCandidate.email}
-                    jobId={selectedJobId !== 'all' ? selectedJobId : undefined}
-                    initialScreeningId={selectedAiScreeningId}
-                    initialScreenings={panelAiScreenings}
-                  />
-                ) : (
-                  <>
-                <CandidateAiVoiceScreeningSection
-                  candidate={{
-                    id: skillsPanelCandidate.id,
-                    name: skillsPanelCandidate.name,
-                    email: skillsPanelCandidate.email,
-                    phone: skillsPanelCandidate.phone,
-                    experienceYears: skillsPanelCandidate.totalExperienceYears ?? null,
-                    currentRole: skillsPanelCandidate.currentTitle,
-                    currentCompany: (skillsPanelCandidate as any).currentCompanyName || '',
-                    skills: skillsPanelCandidate.skills,
-                    resumeText: skillsPanelCandidate.resumeText,
-                    summary: skillsPanelCandidate.summary,
-                    aiCallConsentStatus: (skillsPanelCandidate as any).aiCallConsentStatus,
-                    preferredScreeningLanguage: (skillsPanelCandidate as any).preferredScreeningLanguage,
-                  }}
-                  job={
-                    selectedJobId !== 'all'
-                      ? (() => {
-                          const found = jobs.find((j) => j.id === selectedJobId);
-                          return found
-                            ? {
-                                id: found.id,
-                                title: found.title || found.jobTitle || 'Role',
-                                companyName: found.companyName || found.company,
-                                location: found.location,
-                              }
-                            : null;
-                        })()
-                      : null
-                  }
-                  availableJobs={jobs.map((j) => ({
-                    id: j.id,
-                    title: j.title || j.jobTitle || 'Role',
-                    companyName: j.companyName || j.company,
-                    location: j.location,
-                  }))}
-                  onScreeningsUpdated={setPanelAiScreenings}
-                  onOpenResultsTab={(screeningId) => {
-                    setSelectedAiScreeningId(screeningId);
-                    setSkillsPanelTab('ai_screening');
-                  }}
-                />
                 {/* 4 Primary Highlight Cards */}
                 <div className="grid gap-3 grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-xl border border-gray-200 dark:border-white/[0.11] bg-slate-50/70 dark:bg-white/[0.025] p-3.5">
@@ -3701,6 +3665,74 @@ const ResumeDump: React.FC = () => {
                       </span>
                     </div>
 
+                    {skillsPanelCandidate.enrollmentNumber && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Enrollment No.</span>
+                        <span className="font-mono font-bold text-slate-900 dark:text-[#D4F82C] mt-0.5 block">
+                          {skillsPanelCandidate.enrollmentNumber}
+                        </span>
+                      </div>
+                    )}
+
+                    {(skillsPanelCandidate as any).whatsappNo && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">WhatsApp No.</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).whatsappNo}
+                        </span>
+                      </div>
+                    )}
+
+                    {(skillsPanelCandidate as any).otherCourses && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Other Courses</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).otherCourses}
+                        </span>
+                      </div>
+                    )}
+
+                    {(skillsPanelCandidate as any).referenceGivenBy && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Reference Given By</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).referenceGivenBy}
+                        </span>
+                      </div>
+                    )}
+
+                    {((skillsPanelCandidate as any).registrationAmount || (skillsPanelCandidate as any).paymentMode) && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Registration Payment</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).registrationAmount ? `₹${(skillsPanelCandidate as any).registrationAmount}` : '₹0'} ({(skillsPanelCandidate as any).paymentMode || 'Cash'})
+                        </span>
+                      </div>
+                    )}
+
+                    {(skillsPanelCandidate as any).residentialAddress && (
+                      <div className="col-span-2">
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Residential Address</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).residentialAddress}
+                        </span>
+                      </div>
+                    )}
+
+                    {((skillsPanelCandidate as any).reference1Name || (skillsPanelCandidate as any).reference2Name) && (
+                      <div className="col-span-2">
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">References</span>
+                        <div className="text-xs font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 space-y-0.5">
+                          {(skillsPanelCandidate as any).reference1Name && (
+                            <div>1. {(skillsPanelCandidate as any).reference1Name} {(skillsPanelCandidate as any).reference1Mobile ? `(${(skillsPanelCandidate as any).reference1Mobile})` : ''}</div>
+                          )}
+                          {(skillsPanelCandidate as any).reference2Name && (
+                            <div>2. {(skillsPanelCandidate as any).reference2Name} {(skillsPanelCandidate as any).reference2Mobile ? `(${(skillsPanelCandidate as any).reference2Mobile})` : ''}</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="col-span-2">
                       <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block mb-1">Employment Preferences</span>
                       <div className="flex flex-wrap gap-1.5">
@@ -3774,8 +3806,6 @@ const ResumeDump: React.FC = () => {
                       ))}
                     </div>
                   </div>
-                )}
-                  </>
                 )}
               </div>
 

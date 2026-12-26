@@ -1,10 +1,9 @@
-import { collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
 import * as mammoth from 'mammoth';
 import * as pdfjsLib from 'pdfjs-dist';
 import { db } from './firebase';
 import { uploadToCloudinary } from './api';
-import { grokGenerateJson } from './grokService';
-import { geminiGenerateJson } from './geminiService';
+import { generateUniqueEnrollmentNumber, generateSignatureToken } from './enrollmentService';
 import { isEducationMatching } from '../utils/educationMatcher';
 import { detectDomainFromText, resolveCandidateSectorsAndDepartments } from '../data/jobDomains';
 
@@ -58,6 +57,17 @@ export interface ParsedResumeProfile {
   dob?: string;
   dateOfBirth?: string;
   maritalStatus?: string;
+  whatsappNo?: string;
+  residentialAddress?: string;
+  reference1Name?: string;
+  reference1Mobile?: string;
+  reference2Name?: string;
+  reference2Mobile?: string;
+  otherCourses?: string;
+  referenceGivenBy?: string;
+  photoUrl?: string;
+  registrationAmount?: string;
+  paymentMode?: string;
   currentCity?: string;
   city?: string;
   nativePlace?: string;
@@ -136,6 +146,12 @@ export interface ResumeDumpRecord extends ParsedResumeProfile {
   isBanned?: boolean;
   blockedAt?: unknown;
   blockedReason?: string;
+  enrollmentNumber?: string;
+  signatureToken?: string;
+  enrollmentStatus?: 'pending_signature' | 'active';
+  isEnrollmentSigned?: boolean;
+  enrollmentConsentPdfUrl?: string;
+  enrollmentSignedAt?: unknown;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -871,112 +887,8 @@ export const analyzeResumeText = async (
     }
   }
 
-  if (normalizeWhitespace(text).length < 80) return { ...fallback, ...overrides };
-
-  try {
-    let ai: AIResumeProfile;
-    const sysPrompt = 'You are an elite AI Recruiter and Resume Parser powered by Bedrock GLM-4.7. Extract complete, precise, highly detailed candidate profile data from the resume text. Extract all technical skills, frameworks, tools, programming languages, databases, libraries, methodologies, domain competencies, soft skills, and engineering concepts mentioned in the resume. Return valid JSON ONLY.';
-    const userPrompt = `Analyze the resume text and generate the exact JSON payload below.
-RULES FOR HIGH ACCURACY ANALYSIS:
-1. "summary": Extract the candidate's exact Professional Summary or Profile Statement. If no summary section is explicitly written in the resume, WRITE a comprehensive 3-4 sentence recruiter executive summary highlighting their role, experience, tech stack, key projects, and education.
-2. "skills": Extract ALL technical skills, tools, frameworks, programming languages, databases, technologies, libraries, certifications, and domain skills listed or implied in the resume (aim for 10 to 25+ relevant skills). Include concepts like DSA, OOP, MERN, REST APIs, System Design, Cloud, DevOps, Agile, etc.
-3. "currentTitle": Extract the candidate's exact role/designation (e.g. Full Stack Developer, Software Engineer, Data Scientist, Civil Engineer). Avoid generic titles like "engg" if a specific title is present.
-4. "education": Extract all degrees, institutions, specializations (e.g. B.Tech / B.E. - Computer Science & Engineering (CSE)), and pass-out years.
-5. "experience": Extract work history with title, company, dates, highlights, and technologies used.
-6. "projects": Extract up to 5 key candidate projects (name, brief description, technologies). Never invent projects not present in the resume.
-totalExperienceYears must be a number.
-
-Return ONLY valid JSON matching this exact structure:
-{"name":"","email":"","phone":"","gender":"","location":"","currentTitle":"","summary":"","totalExperienceYears":0,"skills":[],"experience":[{"title":"","company":"","startDate":"","endDate":"","highlights":[],"skills":[]}],"projects":[{"name":"","description":"","technologies":[]}],"education":[{"degree":"","institution":"","year":""}],"certifications":[],"languages":[],"keywords":[],"linkedinUrl":"","portfolioUrl":""}
-
-RESUME TEXT:
-${text.slice(0, 20_000)}`;
-
-    try {
-      ai = await geminiGenerateJson<AIResumeProfile>(
-        sysPrompt,
-        userPrompt,
-        0.1
-      );
-    } catch (geminiError) {
-      console.warn('Gemini resume extraction failed, falling back to Grok:', geminiError);
-      ai = await grokGenerateJson<AIResumeProfile>(
-        sysPrompt,
-        userPrompt,
-        0.1,
-        1800
-      );
-    }
-
-    const aiSkills = Array.isArray(ai.skills) ? ai.skills.map((skill) => canonicalizeSkill(safeString(skill, 60))) : [];
-    const aiExperience = parseAIExperience(ai.experience);
-    const experienceSkills = aiExperience.flatMap((entry) => entry.skills);
-    const rawSkills = [...aiSkills, ...experienceSkills, ...fallback.skills];
-
-    const nameToUse = safeString(ai.name, 100) || fallback.name;
-    const emailToUse = safeString(ai.email, 150).toLowerCase() || fallback.email;
-    let summaryToUse = safeString(ai.summary, 1200) || fallback.summary;
-    let titleToUse = safeString(ai.currentTitle, 150) || fallback.currentTitle;
-
-    if (!titleToUse || ['engg', 'eng', 'engineer', 'developer', 'employee', 'fresher', 'student'].includes(titleToUse.toLowerCase().trim())) {
-      const topExperienceRole = aiExperience[0]?.title;
-      if (topExperienceRole && topExperienceRole.length > 3) {
-        titleToUse = topExperienceRole;
-      } else {
-        const titleMatches = text.match(/\b(Full Stack Developer|Full-Stack Developer|Software Engineer|Software Developer|Data Scientist|Machine Learning Engineer|Frontend Developer|Backend Developer|DevOps Engineer|UI\/UX Designer|Civil Engineer|Mechanical Engineer|Electrical Engineer|Project Manager|Business Analyst)\b/i);
-        if (titleMatches && titleMatches[1]) {
-          titleToUse = titleMatches[1];
-        }
-      }
-    }
-
-    const expToUse = safeNumber(ai.totalExperienceYears) || fallback.totalExperienceYears;
-    const locToUse = normalizeStandardCityName(safeString(ai.location, 150) || fallback.location);
-
-    const sanitizedSkills = sanitizeDomainSkills(rawSkills).slice(0, 40);
-    const finalSkills = sanitizedSkills.length > 0 ? sanitizedSkills : extractSkillSignals(text);
-
-    if (!summaryToUse.trim()) {
-      const skillsStr = finalSkills.slice(0, 6).join(', ');
-      summaryToUse = `${nameToUse} is a ${titleToUse || 'Professional'} with ${expToUse} years of experience${locToUse ? ` in ${locToUse}` : ''}.${skillsStr ? ` Key skills include: ${skillsStr}.` : ''}`;
-    }
-
-    const detectedGender = detectCandidateGender({
-      gender: safeString(ai.gender, 20),
-      name: nameToUse,
-      email: emailToUse,
-      summary: summaryToUse,
-      resumeText: text
-    });
-
-    const finalGender = detectedGender === 'female' ? 'Female' : detectedGender === 'male' ? 'Male' : 'Unspecified';
-
-    const profile: ParsedResumeProfile = {
-      name: nameToUse,
-      email: emailToUse,
-      phone: formatExtractedPhone(safeString(ai.phone, 50)) || fallback.phone,
-      gender: finalGender,
-      location: locToUse,
-      currentTitle: titleToUse,
-      summary: summaryToUse,
-      totalExperienceYears: expToUse,
-      skills: finalSkills,
-      experience: aiExperience,
-      projects: parseAIProjects(ai.projects).length ? parseAIProjects(ai.projects) : (fallback.projects || []),
-      education: parseAIEducation(ai.education).length ? parseAIEducation(ai.education) : fallback.education,
-      certifications: uniqueStrings(Array.isArray(ai.certifications) ? ai.certifications : fallback.certifications, 12),
-      languages: uniqueStrings(Array.isArray(ai.languages) ? ai.languages : fallback.languages, 8),
-      keywords: uniqueStrings(Array.isArray(ai.keywords) ? ai.keywords : [], 20),
-      linkedinUrl: safeString(ai.linkedinUrl, 500) || fallback.linkedinUrl,
-      portfolioUrl: safeString(ai.portfolioUrl, 500) || fallback.portfolioUrl,
-      parsingMethod: 'hybrid',
-      parserVersion: PARSER_VERSION,
-    };
-    return { ...profile, ...Object.fromEntries(Object.entries(overrides).filter(([, value]) => Boolean(value))) };
-  } catch (error) {
-    console.warn('AI resume extraction failed; using deterministic parser.', error);
-    return { ...fallback, ...Object.fromEntries(Object.entries(overrides).filter(([, value]) => Boolean(value))) };
-  }
+  // Local deterministic parsing only (no external AI/LLM API calls)
+  return { ...fallback, ...Object.fromEntries(Object.entries(overrides).filter(([, value]) => Boolean(value))) };
 };
 
 export const readResumeText = async (fileOrBlob: Blob, fileName = '') => {
@@ -1065,37 +977,7 @@ export const fastParseResumeFileLocally = async (
     }
   }
 
-  // 2. If deterministic parse found plenty of skills (>= 6), return immediately!
-  if (profile.skills && profile.skills.length >= 6) {
-    return { profile: { ...profile, ...overrides }, resumeText: resumeText.slice(0, MAX_RESUME_TEXT_CHARS) };
-  }
-
-  // 3. Otherwise, run lightweight fast skill extraction with low token budget and quick timeout
-  try {
-    const compactPrompt = `Extract up to 25 key technical skills, tools, programming languages, and industry competencies from this resume text as a JSON array of strings:
-${textToAnalyze.slice(0, 4000)}
-
-Return ONLY valid JSON: {"skills": ["Skill1", "Skill2"]}`;
-
-    const aiRes = await Promise.race([
-      geminiGenerateJson<{ skills?: string[] }>(
-        'You are a high-speed technical skill parser. Return valid JSON only.',
-        compactPrompt,
-        0.1
-      ),
-      new Promise<{ skills?: string[] }>((_, reject) => setTimeout(() => reject(new Error('Timeout')), 2500))
-    ]);
-
-    if (aiRes?.skills && Array.isArray(aiRes.skills) && aiRes.skills.length > 0) {
-      const mergedSkills = sanitizeDomainSkills([...aiRes.skills, ...(profile.skills || [])]);
-      if (mergedSkills.length > 0) {
-        profile.skills = mergedSkills;
-      }
-    }
-  } catch (err) {
-    // Graceful fallback to deterministic signals
-  }
-
+  // Local deterministic parsing only (no external AI/LLM API calls)
   return { profile: { ...profile, ...overrides }, resumeText: resumeText.slice(0, MAX_RESUME_TEXT_CHARS) };
 };
 
@@ -1211,6 +1093,9 @@ export const saveResumeDumpCandidate = async ({
   source,
   sourceInterviewId = '',
   sourceJobTitle = '',
+  enrollmentNumber: providedEnrollmentNumber,
+  signatureToken: providedSignatureToken,
+  requireEnrollmentSignature = false,
 }: {
   recruiterUID: string;
   teamId?: string;
@@ -1225,6 +1110,9 @@ export const saveResumeDumpCandidate = async ({
   source: ResumeSource;
   sourceInterviewId?: string;
   sourceJobTitle?: string;
+  enrollmentNumber?: string;
+  signatureToken?: string;
+  requireEnrollmentSignature?: boolean;
 }) => {
   if (!recruiterUID) throw new Error('Recruiter ownership is required to save a resume.');
 
@@ -1267,6 +1155,27 @@ export const saveResumeDumpCandidate = async ({
 
   const candidateRef = doc(db, 'resumeDumpCandidates', candidateId);
   const dumpRef = doc(db, 'resumeDump', candidateId);
+
+  const existingSnap = await getDoc(candidateRef).catch(() => null);
+  const existingData = existingSnap?.exists() ? existingSnap.data() : {};
+
+  const resolvedEnrollmentNumber =
+    providedEnrollmentNumber ||
+    existingData?.enrollmentNumber ||
+    (await generateUniqueEnrollmentNumber());
+
+  const resolvedSignatureToken =
+    providedSignatureToken ||
+    existingData?.signatureToken ||
+    generateSignatureToken();
+
+  const alreadySigned = Boolean(existingData?.isEnrollmentSigned);
+  const resolvedIsSigned = alreadySigned ? true : !requireEnrollmentSignature;
+  const resolvedEnrollmentStatus: 'pending_signature' | 'active' = alreadySigned
+    ? 'active'
+    : requireEnrollmentSignature
+    ? 'pending_signature'
+    : (existingData?.enrollmentStatus || 'active');
 
   let summaryText = (normalizedProfile.summary || (normalizedProfile as any).professionalSummary || '').trim();
   let skillsArray = Array.isArray(normalizedProfile.skills) ? normalizedProfile.skills : [];
@@ -1318,6 +1227,10 @@ export const saveResumeDumpCandidate = async ({
     source,
     sourceInterviewId,
     sourceJobTitle,
+    enrollmentNumber: resolvedEnrollmentNumber,
+    signatureToken: resolvedSignatureToken,
+    enrollmentStatus: resolvedEnrollmentStatus,
+    isEnrollmentSigned: resolvedIsSigned,
     ...(existingCreatedAt ? { createdAt: existingCreatedAt } : { createdAt: serverTimestamp() }),
     updatedAt: serverTimestamp(),
   };

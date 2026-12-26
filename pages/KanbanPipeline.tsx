@@ -14,14 +14,13 @@ import {
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useMessageBox } from '../components/MessageBox';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { openWhatsAppWebInvite } from '../services/waSenderService';
 import {
   calculateJobMatchScore,
   JobMatchResult,
   CandidateMatchProfile,
 } from '../services/jobMatchService';
-import { CandidateAiVoiceScreeningSection } from '../components/aiscreening/CandidateAiVoiceScreeningSection';
-import { AiScreeningTab } from '../components/aiscreening/AiScreeningTab';
 import { AiScreeningRecord } from '../types';
 import {
   Kanban,
@@ -176,6 +175,7 @@ const getAvatarStyle = (name: string) => {
 export default function KanbanPipeline() {
   const { user, userProfile } = useAuth();
   const messageBox = useMessageBox();
+  const { isTrialActive } = useFreeTrial();
 
   const [jobs, setJobs] = useState<PipelineJob[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>('');
@@ -200,14 +200,7 @@ export default function KanbanPipeline() {
 
   // Sideway Candidate Detail Drawer State
   const [selectedDrawerCandidate, setSelectedDrawerCandidate] = useState<PipelineCandidate | null>(null);
-  const [drawerActiveTab, setDrawerActiveTab] = useState<'profile' | 'resume' | 'ai_screening'>('profile');
-  const [selectedAiScreeningId, setSelectedAiScreeningId] = useState<string | undefined>(undefined);
-  const [drawerAiScreenings, setDrawerAiScreenings] = useState<AiScreeningRecord[]>([]);
-
-  useEffect(() => {
-    setSelectedAiScreeningId(undefined);
-    setDrawerAiScreenings([]);
-  }, [selectedDrawerCandidate?.id]);
+  const [drawerActiveTab, setDrawerActiveTab] = useState<'profile' | 'resume'>('profile');
 
   // Client Shortlist Review Link State
   const [clientShortlistUrl, setClientShortlistUrl] = useState<string>('');
@@ -1806,6 +1799,7 @@ export default function KanbanPipeline() {
                     <h2 className="text-base font-bold text-gray-900 dark:text-white truncate">
                       {selectedDrawerCandidate.candidateName}
                     </h2>
+                    {isTrialActive && (
                     <span
                       className={`text-xs font-bold px-2 py-0.5 rounded-full border ${
                         selectedDrawerCandidate.matchScore >= 80
@@ -1817,6 +1811,7 @@ export default function KanbanPipeline() {
                     >
                       ★ {selectedDrawerCandidate.matchScore}% {selectedDrawerCandidate.matchGrade}
                     </span>
+                    )}
                   </div>
                   <p className="text-xs text-gray-500 dark:text-neutral-400 truncate">
                     {selectedDrawerCandidate.jobTitle}{' '}
@@ -1888,68 +1883,18 @@ export default function KanbanPipeline() {
                   <span className="size-1.5 rounded-full bg-emerald-500" />
                 )}
               </button>
-
-              <button
-                type="button"
-                onClick={() => setDrawerActiveTab('ai_screening')}
-                className={`py-2.5 px-3 text-xs font-semibold border-b-2 transition-colors flex items-center gap-1.5 cursor-pointer ${
-                  drawerActiveTab === 'ai_screening'
-                    ? 'border-emerald-600 text-emerald-600 dark:text-emerald-400'
-                    : 'border-transparent text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-                }`}
-              >
-                <Phone size={13} />
-                <span>AI Screening</span>
-                {drawerAiScreenings.length > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                    {drawerAiScreenings.length}
-                  </span>
-                )}
-              </button>
             </div>
 
             {/* Drawer Body Content */}
             <div
               className={`flex-1 min-h-0 flex flex-col ${
-                drawerActiveTab === 'profile' || drawerActiveTab === 'ai_screening'
+                drawerActiveTab === 'profile'
                   ? 'overflow-y-auto p-6 space-y-5 scrollbar-thin'
                   : 'overflow-hidden p-4 space-y-2.5'
               }`}
             >
-              {drawerActiveTab === 'ai_screening' ? (
-                <AiScreeningTab
-                  candidateId={selectedDrawerCandidate.candidateId || selectedDrawerCandidate.id}
-                  candidateEmail={selectedDrawerCandidate.candidateEmail}
-                  jobId={selectedDrawerCandidate.jobId}
-                  initialScreeningId={selectedAiScreeningId}
-                  initialScreenings={drawerAiScreenings}
-                />
-              ) : drawerActiveTab === 'profile' ? (
+              {drawerActiveTab === 'profile' ? (
                 <>
-                  <CandidateAiVoiceScreeningSection
-                    candidate={{
-                      id: selectedDrawerCandidate.candidateId || selectedDrawerCandidate.id,
-                      name: selectedDrawerCandidate.candidateName,
-                      email: selectedDrawerCandidate.candidateEmail,
-                      phone: selectedDrawerCandidate.candidatePhone,
-                      experienceYears: selectedDrawerCandidate.experience,
-                      currentRole: selectedDrawerCandidate.jobTitle,
-                      skills: selectedDrawerCandidate.skills,
-                      summary: selectedDrawerCandidate.summary,
-                      aiCallConsentStatus: (selectedDrawerCandidate as any).aiCallConsentStatus,
-                      preferredScreeningLanguage: (selectedDrawerCandidate as any).preferredScreeningLanguage,
-                    }}
-                    job={{
-                      id: selectedDrawerCandidate.jobId,
-                      title: selectedDrawerCandidate.jobTitle,
-                      companyName: selectedDrawerCandidate.companyName,
-                    }}
-                    onScreeningsUpdated={setDrawerAiScreenings}
-                    onOpenResultsTab={(screeningId) => {
-                      setSelectedAiScreeningId(screeningId);
-                      setDrawerActiveTab('ai_screening');
-                    }}
-                  />
                   {/* ── CLIENT REVIEW PORTAL FEEDBACK CARD ── */}
                   {(() => {
                     const clientFeedbackData = clientDecisionsMap.get(selectedDrawerCandidate.candidateEmail?.toLowerCase()) || clientDecisionsMap.get(selectedDrawerCandidate.id);
@@ -2006,6 +1951,8 @@ export default function KanbanPipeline() {
                   {/* 1. Objective AI Match Breakdown Card */}
                   <div className="p-4 rounded-xl border border-indigo-200/80 dark:border-indigo-500/20 bg-indigo-50/30 dark:bg-indigo-950/10 space-y-3">
                     <div className="flex items-center justify-between">
+                      {isTrialActive && (
+                      <>
                       <div className="flex items-center gap-2">
                         <Award className="size-4 text-indigo-600 dark:text-indigo-400" />
                         <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-950 dark:text-indigo-200">
@@ -2015,6 +1962,8 @@ export default function KanbanPipeline() {
                       <span className="text-xs font-black text-indigo-700 dark:text-indigo-300">
                         {selectedDrawerCandidate.matchScore}% Match
                       </span>
+                      </>
+                      )}
                     </div>
 
                     {/* Progress Bar */}

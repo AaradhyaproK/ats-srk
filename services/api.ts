@@ -1,5 +1,4 @@
 import { grokGenerateWithResume, grokGenerateWithResumeJson, grokGenerateText, BUDGET } from "./grokService";
-import { uploadToS3, isS3Configured } from './s3Service';
 
 // Config Constants (loaded from environment variables)
 const ASSEMBLYAI_API_KEY = import.meta.env.VITE_ASSEMBLYAI_API_KEY || '';
@@ -507,7 +506,7 @@ Output ONLY a valid JSON object where keys are Job IDs and values are integer ma
   }
 };
 
-// ── Storage (Cloudinary Primary for Resumes with S3 Fallback) ──────────────────────────────────
+// ── Storage (Cloudinary) ───────────────────────────────────────────────────────
 export const uploadToCloudinary = async (blob: Blob, resourceType: 'video' | 'image' | 'auto' | 'raw' = 'auto') => {
   if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_UPLOAD_PRESET) {
     throw new Error('Cloudinary credentials missing. Please configure VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET in your environment variables.');
@@ -530,16 +529,25 @@ export const uploadToCloudinary = async (blob: Blob, resourceType: 'video' | 'im
     return data.secure_url;
   } catch (error: any) {
     console.error("Cloudinary Upload Error:", error);
-    // If S3 is configured, attempt fallback
-    if (isS3Configured()) {
-      try {
-        console.warn("Cloudinary upload failed, attempting Amazon S3 fallback...", error);
-        return await uploadToS3(blob, resourceType);
-      } catch (s3Err) {
-        console.error("Amazon S3 fallback also failed:", s3Err);
-      }
-    }
     throw error;
+  }
+};
+
+export const deleteFromCloudinaryByUrls = async (urls: Array<string | undefined | null>): Promise<void> => {
+  const validUrls = urls.filter((u): u is string => Boolean(u && typeof u === 'string' && u.includes('cloudinary.com')));
+  if (validUrls.length === 0) return;
+
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+  const endpoint = apiBase ? `${apiBase}/api/cloudinary-delete` : '/api/cloudinary-delete';
+
+  try {
+    await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: validUrls }),
+    });
+  } catch (err) {
+    console.warn('Cloudinary delete notice:', err);
   }
 };
 

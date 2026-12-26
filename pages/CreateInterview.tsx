@@ -40,6 +40,7 @@ import { EDUCATION_QUALIFICATIONS, EDUCATION_SPECIALIZATIONS, EducationQualifica
 import { resolveStrictListedCity } from '../data/maharashtraCities';
 import { detectSectorsFromText, detectDepartmentsFromText } from '../data/jobDomains';
 import { useCompanyRateLimits } from '../hooks/useRecruiterRateLimits';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { getRateLimitReachedMessage, isRateLimitReached } from '../services/rateLimitService';
 import { getCandidateIdentityKeys, isCandidateIdentityInSet, dedupeCandidatesByIdentity } from '../services/candidateIdentity';
 
@@ -279,6 +280,7 @@ const CreateInterview: React.FC = () => {
   const { user, userProfile } = useAuth();
   const navigate = useNavigate();
   const { status: rateLimitStatus, loading: rateLimitLoading, refresh: refreshRateLimit } = useCompanyRateLimits();
+  const { isTrialActive } = useFreeTrial();
   const interviewLimitReached = isRateLimitReached(rateLimitStatus, 'interviews');
   const [loading, setLoading] = useState(false);
   const [skillSearch, setSkillSearch] = useState('');
@@ -1086,9 +1088,9 @@ const CreateInterview: React.FC = () => {
         }
       }
 
-      // 3. Send invitation emails via Brevo if candidate emails are present
+      // 3. Send invitation emails via Brevo if trial is active and candidate emails are present
       let emailCount = 0;
-      if (candidateEmails.length > 0) {
+      if (isTrialActive && candidateEmails.length > 0) {
         setSendingEmails(true);
         try {
           const candidatePayload = candidateDataList.length > 0 ? candidateDataList : candidateEmails;
@@ -1131,10 +1133,10 @@ const CreateInterview: React.FC = () => {
         }
       }
 
-      // 4. Send WhatsApp invitations via WhatsApp API if candidates have phone numbers
+      // 4. Send WhatsApp invitations via WhatsApp API if trial is active and candidates have phone numbers
       let waCount = 0;
       const candidatesWithPhones = candidateDataList.filter((c) => c.phone && c.phone.trim() && c.phone !== 'N/A');
-      if (candidatesWithPhones.length > 0) {
+      if (isTrialActive && candidatesWithPhones.length > 0) {
         try {
           console.log(`[WhatsApp API] Sending WhatsApp invitations to ${candidatesWithPhones.length} candidate(s)...`);
           const waResult = await sendBulkWhatsAppInvites(
@@ -1247,7 +1249,8 @@ const CreateInterview: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
-          {/* Left Column: AI Source & Extraction Assistant (5 cols) */}
+          {/* Left Column: AI Source & Extraction Assistant (5 cols) — Free Trial Only */}
+          {isTrialActive && (
           <aside className="lg:col-span-5 space-y-6 lg:sticky lg:top-6">
             <div className="rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-5 sm:p-6 shadow-xs space-y-5">
               
@@ -1420,9 +1423,10 @@ const CreateInterview: React.FC = () => {
 
             </div>
           </aside>
+          )}
 
-          {/* Right Column: Main Form (7 cols) */}
-          <form onSubmit={handleSubmit} className="lg:col-span-7 space-y-6">
+          {/* Right Column: Main Form */}
+          <form onSubmit={handleSubmit} className={isTrialActive ? 'lg:col-span-7 space-y-6' : 'lg:col-span-12 max-w-4xl mx-auto w-full space-y-6'}>
 
             {/* Section 1: Role Brief Bento Card */}
             <section className="rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-6 sm:p-8 shadow-xs space-y-6">
@@ -1915,83 +1919,6 @@ const CreateInterview: React.FC = () => {
                 )}
               </div>
 
-            </section>
-
-            {/* Interview Format: video (existing flow) or real-time AI voice interview */}
-            <section className="rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-6 sm:p-8 shadow-xs space-y-6">
-              <div className="flex items-center justify-between pb-4 border-b border-[#E4E7DC] dark:border-white/10">
-                <div className="flex items-center gap-2.5">
-                  <span className="px-2.5 py-1 rounded-full bg-[#111215] text-[#D4F82C] dark:bg-[#D4F82C] dark:text-[#111215] text-[10px] font-mono font-black">
-                    04
-                  </span>
-                  <div>
-                    <h2 className="text-base font-black text-[#111215] dark:text-[#F8F9F5]">Interview Format</h2>
-                    <p className="text-xs text-[#73766C] dark:text-neutral-400">How candidates are screened for this job</p>
-                  </div>
-                </div>
-                <Mic size={16} className="text-[#8FB305] dark:text-[#D4F82C]" />
-              </div>
-
-              <div className="rounded-2xl border border-[#111215] dark:border-[#D4F82C] bg-[#F8F9F5] dark:bg-[#101114] p-4.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#D4F82C] text-[#111215] flex items-center justify-center font-bold shrink-0">
-                    <Sparkles size={20} />
-                  </div>
-                  <div>
-                    <div className="text-sm font-black text-[#111215] dark:text-white flex items-center gap-2">
-                      <span>Unified AI Interview (Video & Voice)</span>
-                      <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-[#111215] text-[#D4F82C]">Platform Standard</span>
-                    </div>
-                    <div className="text-xs text-[#73766C] dark:text-neutral-400 mt-0.5">
-                      Autonomous live conversational AI assessment with continuous HD camera recording, two-way speech, and full executive report dossier.
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className={labelClass}>Questions the AI interviewer asks, in order</label>
-                    <button
-                      type="button"
-                      disabled={generatingVoiceQuestions || !formData.description.trim()}
-                      onClick={async () => {
-                        setGeneratingVoiceQuestions(true);
-                        try {
-                          const qs = await generateScreeningQuestionsFromJd(formData.title, formData.description, formData.location || formData.city);
-                          if (qs.length) setVoiceQuestions(qs.map((q) => q.question));
-                        } catch (err) {
-                          console.error('Voice question generation failed:', err);
-                        } finally {
-                          setGeneratingVoiceQuestions(false);
-                        }
-                      }}
-                      className={secondaryButtonClass}
-                    >
-                      <Wand2 size={14} className="mr-1.5" />
-                      {generatingVoiceQuestions ? 'Generating…' : 'Generate from JD'}
-                    </button>
-                  </div>
-                  {voiceQuestions.map((q, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        className={inputClass}
-                        value={q}
-                        onChange={(e) => setVoiceQuestions(voiceQuestions.map((x, j) => (j === i ? e.target.value : x)))}
-                      />
-                      <button type="button" onClick={() => setVoiceQuestions(voiceQuestions.filter((_, j) => j !== i))} className="p-2 text-red-600 dark:text-red-400 cursor-pointer">
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))}
-                  <button type="button" onClick={() => setVoiceQuestions([...voiceQuestions, ''])} className={secondaryButtonClass}>
-                    <Plus size={14} className="mr-1.5" /> Add question
-                  </button>
-                  <p className="text-[11px] text-[#73766C] dark:text-neutral-400">
-                    About 1.5 minutes per question (5–15 minute call). The interviewer may ask one short follow-up per answer.
-                  </p>
-                </div>
             </section>
 
             {/* Sticky Submission Bar */}

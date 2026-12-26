@@ -62,19 +62,13 @@ import KanbanPipeline from './pages/KanbanPipeline';
 import CandidatePortal from './pages/CandidatePortal';
 import LandingPage from './pages/LandingPage';
 import ClientReviewPortal from './pages/ClientReviewPortal';
+import EnrollmentSignaturePage from './pages/EnrollmentSignaturePage';
 
 import CandidateInterviewFlow from './pages/Interview';
-import { CandidateVoiceInterview } from './pages/CandidateVoiceInterview';
-import { VoiceInterviewReport } from './pages/VoiceInterviewReport';
-import LiveVoiceInterview from './pages/LiveVoiceInterview';
-import RecruiterAiScreeningUsage from './pages/RecruiterAiScreeningUsage';
-import AiScreeningReportPage from './pages/AiScreeningReportPage';
-import CandidatePreScreenPage from './pages/CandidatePreScreenPage';
 import AssessmentResultReport from './pages/AssessmentResultReport';
 import { resolveJobOrInterviewDocument } from './services/jobResolutionService';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from './services/firebase';
-import InterviewVoiceInterview from './pages/InterviewVoiceInterview';
 
 const DefaultRouteLoader = () => (
   <div className="flex items-center justify-center min-h-screen bg-background text-foreground">
@@ -210,7 +204,6 @@ const App: React.FC = () => {
                 <BlogDetail />
               </ThemeProvider>
             } />
-            <Route path="interview/:interviewId" element={<LiveVoiceInterview />} />
             <Route path="reviews" element={
               <ThemeProvider>
                 <ReviewsPage />
@@ -380,24 +373,6 @@ const App: React.FC = () => {
               </ThemeProvider>
             } />
 
-            {/* Unified AI Interview Room (Single unified experience everywhere) */}
-            <Route path="interview/video/:interviewId" element={<LiveVoiceInterview />} />
-            <Route path="interview/room/:interviewId" element={<LiveVoiceInterview />} />
-            <Route path="interview/start/:interviewId" element={<LiveVoiceInterview />} />
-            <Route path="voice-interview/:voiceInterviewId" element={<LiveVoiceInterview />} />
-            <Route path="voice-interview" element={<Navigate to="/candidate" replace />} />
-            <Route path="voice/:jobId" element={<LiveVoiceInterview />} />
-            <Route path="voice-report/:responseId" element={<VoiceInterviewReport />} />
-            <Route path="interview-report/:responseId" element={<VoiceInterviewReport />} />
-            <Route path="pre-screen/:token" element={<CandidatePreScreenPage />} />
-            <Route path="ai-screening-report/:shareToken" element={<AiScreeningReportPage sharedMode />} />
-            <Route path="recruiter/ai-screening/:screeningId" element={<ProtectedRoute role="recruiter"><AiScreeningReportPage /></ProtectedRoute>} />
-            <Route path="voice-report" element={<Navigate to="/candidate" replace />} />
-            
-            {/* Candidate & Recruiter Interview Assessment Report */}
-            <Route path="report/:interviewId/:submissionId" element={<VoiceInterviewReport />} />
-            <Route path="report/:interviewId" element={<VoiceInterviewReport />} />
-            
             {/* Public Client Shortlist Review Portal */}
             <Route path="review/:shareId" element={
               <ThemeProvider>
@@ -414,6 +389,9 @@ const App: React.FC = () => {
                 <ClientReviewPortal />
               </ThemeProvider>
             } />
+
+            {/* Public Candidate Enrollment Consent & Signature Route */}
+            <Route path="enrollment-sign/:token" element={<EnrollmentSignaturePage />} />
 
             {/* Public Test Taking Routes (No Layout) */}
             <Route path="test/:testId" element={
@@ -474,11 +452,9 @@ const App: React.FC = () => {
               <Route path="recruiter/job/:jobId/edit" element={<ProtectedRoute role="recruiter"><EditJob /></ProtectedRoute>} />
               <Route path="recruiter/invites" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><InvitedCandidates /></ProtectedRoute>} />
               <Route path="recruiter/resume-dump" element={<ProtectedRoute role="recruiter" loadingFallback={<ResumeDumpSkeleton />}><ResumeDump /></ProtectedRoute>} />
-              <Route path="recruiter/ai-screening" element={<ProtectedRoute role="recruiter"><RecruiterAiScreeningUsage /></ProtectedRoute>} />
               <Route path="recruiter/interview/:interviewId" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
               <Route path="recruiter/interview/:interviewId/overview" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
               <Route path="recruiter/interview/:interviewId/responses" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewResponsesSkeleton />}><InterviewResponses /></ProtectedRoute>} />
-              <Route path="recruiter/interview/:interviewId/voice-interview" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewOverviewSkeleton />}><InterviewVoiceInterview /></ProtectedRoute>} />
               <Route path="recruiter/interview/:interviewId/candidates" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewCandidatesSkeleton />}><InterviewCandidates /></ProtectedRoute>} />
               <Route path="recruiter/interview/responses/:interviewId" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewResponsesSkeleton />}><InterviewResponses /></ProtectedRoute>} />
               <Route path="recruiter/interview/create" element={<ProtectedRoute role="recruiter" loadingFallback={<CreateInterviewSkeleton />}><CreateInterview /></ProtectedRoute>} />

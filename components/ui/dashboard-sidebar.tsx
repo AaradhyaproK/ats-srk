@@ -15,6 +15,7 @@ import {
   PhoneCall,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useFreeTrial } from '../../hooks/useFreeTrial';
 
 export type NavItemData = {
   id: string;
@@ -94,13 +95,6 @@ const recruiterNavGroups: NavGroupData[] = [
         href: '/recruiter/resume-dump',
         match: (path) => path === '/recruiter/resume-dump',
       },
-      {
-        id: 'ai-voice-screening',
-        title: 'AI Voice Screening',
-        icon: PhoneCall,
-        href: '/recruiter/ai-screening',
-        match: (path) => path === '/recruiter/ai-screening',
-      },
     ],
   },
 ];
@@ -163,6 +157,7 @@ export function DashboardSidebar({
   activePath: string;
   onNavigate: (href: string) => void;
 }) {
+  const { isTrialActive } = useFreeTrial();
   const handleNavigate = (href: string) => {
     onNavigate(href);
   };
@@ -189,7 +184,9 @@ export function DashboardSidebar({
                   {group.heading}
                 </span>
               )}
-              {group.items.map((item) => (
+              {group.items
+                .filter((item) => isTrialActive || item.id !== 'assessments')
+                .map((item) => (
                 <div key={item.id}>
                   <NavItem item={item} activePath={activePath} onNavigate={handleNavigate} />
                   {item.id === 'all-jobs' && manageSubItems.length > 0 && (

@@ -18,7 +18,6 @@ import {
   derive10ParameterScoringMatrix,
   deriveDefaultExpectedAnswer
 } from '../services/voiceInterviewService';
-import { uploadToS3 } from '../services/s3Service';
 import { Interview, InterviewState } from '../types';
 import { createPortal } from 'react-dom';
 import { LanguageSelector } from './LanguageSelector';

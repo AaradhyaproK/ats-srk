@@ -4,13 +4,13 @@ import { initializeFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 export const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyAsahVN3b4TfA_atPtKy8d5DPaJ0819F3w',
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'auth.interviewxpert.in',
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'ats-1-7d621',
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'ats-1-7d621.firebasestorage.app',
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '331729790419',
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:331729790419:web:dc5d5000bd95054c123b26',
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-DRJXJB5154'
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyBR6kAR4w48OILsbCivRBwOK8FYCHMlWE8',
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'srk-database-b8045.firebaseapp.com',
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || 'srk-database-b8045',
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'srk-database-b8045.firebasestorage.app',
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '895474258187',
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || '1:895474258187:web:301b58d4c9dcf6416f920e',
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || 'G-EGN2F5NHSG'
 };
 
 const app = initializeApp(firebaseConfig);

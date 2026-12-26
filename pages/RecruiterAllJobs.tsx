@@ -7,6 +7,7 @@ import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMessageBox } from '../components/MessageBox';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { sendInterviewInvitations } from '../services/brevoService';
 import { parseCandidateDocument, parseBulkCandidateTextInput } from '../services/candidateFileParser';
 import { ingestResumeFile, saveResumeDumpCandidate, checkMandatoryCriteriaMatch, EMPLOYMENT_TYPE_OPTIONS, normalizeEmploymentTypes } from '../services/resumeService';
@@ -311,6 +312,7 @@ const RecruiterAllJobs: React.FC = () => {
   const { user, userProfile } = useAuth();
   const navigate = useNavigate();
   const messageBox = useMessageBox();
+  const { isTrialActive } = useFreeTrial();
   const { startBackgroundSend } = useBackgroundSend();
 
   const [jobs, setJobs] = useState<AllJobItem[]>([]);
@@ -422,15 +424,8 @@ const RecruiterAllJobs: React.FC = () => {
     };
   }, []);
 
-  // AI Video Interview state - persist user choice across sessions and jobs
-  const [isAiVideoInterview, setIsAiVideoInterview] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem('recruiter_pref_ai_video');
-      return stored !== null ? stored === 'true' : true;
-    } catch {
-      return true;
-    }
-  });
+  // AI Video Interview disabled — always use ATS Quick Apply
+  const [isAiVideoInterview, setIsAiVideoInterview] = useState<boolean>(false);
 
   useEffect(() => {
     if (!invitingJob) {
@@ -442,22 +437,8 @@ const RecruiterAllJobs: React.FC = () => {
     if (invitingJob.id !== lastInvitedJobIdRef.current) {
       lastInvitedJobIdRef.current = invitingJob.id;
 
-      let isChecked = true;
-      try {
-        const jobStored = localStorage.getItem(`job_ai_video_${invitingJob.id}`);
-        if (jobStored !== null) {
-          isChecked = jobStored === 'true';
-        } else if ((invitingJob as any).isAiVideoInterview !== undefined) {
-          isChecked = Boolean((invitingJob as any).isAiVideoInterview);
-        } else {
-          const globalPref = localStorage.getItem('recruiter_pref_ai_video');
-          isChecked = globalPref !== null ? globalPref === 'true' : true;
-        }
-      } catch {
-        isChecked = true;
-      }
-      setIsAiVideoInterview(isChecked);
-      setInviteMode(isChecked ? 'ai_suggest' : 'bulk');
+      setIsAiVideoInterview(false);
+      setInviteMode('bulk');
 
       // Initialize Screening Questions from job or defaults
       if (Array.isArray((invitingJob as any).screeningQuestions) && (invitingJob as any).screeningQuestions.length > 0) {
@@ -771,7 +752,7 @@ const RecruiterAllJobs: React.FC = () => {
 
   const handleSendEmailReminder = async (candidateEmail: string) => {
     if (!invitingJob) return;
-    const targetLink = `${window.location.origin}/interview/video/${invitingJob.id}`;
+    const targetLink = `${window.location.origin}/candidate?job=${invitingJob.id}`;
     
     setRemindingCandidateEmail(candidateEmail);
     try {
@@ -840,7 +821,7 @@ const RecruiterAllJobs: React.FC = () => {
 
     const targetCandidateName = candData?.name && candData.name.trim() !== '' ? candData.name.trim() : (candidateEmail.split('@')[0] || 'Candidate');
 
-    let targetLink = `${window.location.origin}/interview/video/${invitingJob.id}`;
+    let targetLink = `${window.location.origin}/candidate?job=${invitingJob.id}`;
 
     if (candidateEmail && !targetLink.includes('email=')) {
       const sep = targetLink.includes('?') ? '&' : '?';
@@ -889,7 +870,7 @@ const RecruiterAllJobs: React.FC = () => {
   };
   const handleSendRosterBulkEmailReminders = async () => {
     if (!invitingJob || !invitingJob.candidateEmails || invitingJob.candidateEmails.length === 0) return;
-    const targetLink = `${window.location.origin}/interview/video/${invitingJob.id}`;
+    const targetLink = `${window.location.origin}/candidate?job=${invitingJob.id}`;
     const candidatesPayload = invitingJob.candidateEmails.map((email: string) => ({ email }));
 
     startBackgroundSend({
@@ -934,7 +915,7 @@ const RecruiterAllJobs: React.FC = () => {
       return;
     }
 
-    const targetLink = `${window.location.origin}/interview/video/${invitingJob.id}`;
+    const targetLink = `${window.location.origin}/candidate?job=${invitingJob.id}`;
 
     startBackgroundSend({
       candidates: candidatesWithPhones,
@@ -972,7 +953,7 @@ const RecruiterAllJobs: React.FC = () => {
     });
 
     const isVideo = true;
-    const targetLink = `${window.location.origin}/interview/video/${invitingJob.id}`;
+    const targetLink = `${window.location.origin}/candidate?job=${invitingJob.id}`;
 
     startBackgroundSend({
       candidates: candidatesPayload,
@@ -2812,7 +2793,7 @@ const RecruiterAllJobs: React.FC = () => {
                     </span>
                   </div>
                   <p className="text-xs text-[#575A51] font-medium mt-0.5">
-                    Send AI video pre-screening or standard ATS application invites with instant profile verification.
+                    Send standard ATS Quick Apply application invites with instant profile verification.
                   </p>
                 </div>
               </div>
@@ -2825,53 +2806,12 @@ const RecruiterAllJobs: React.FC = () => {
             </div>
 
             <div className="p-5 sm:p-6 space-y-4 overflow-y-auto [scrollbar-color:#c2c5ba_transparent] [scrollbar-width:thin]">
-              {/* Invite Mode Selector: AI Video vs Standard ATS Quick Apply */}
+              {/* Invite Mode: ATS Quick Apply Screener */}
               <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Option 1: AI Video Interview */}
+                <div className="grid grid-cols-1 gap-3">
+                  {/* ATS Quick Apply Screener */}
                   <div
-                    onClick={() => handleToggleAiVideo(true)}
-                    className={`p-4 rounded-2xl border-2 transition-all cursor-pointer relative ${
-                      isAiVideoInterview
-                        ? 'border-[#111215] bg-white shadow-md ring-2 ring-[#D4F82C]'
-                        : 'border-[#E4E7DC] bg-[#F8F9F5]/70 hover:bg-white hover:border-[#D5D9CC]'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        isAiVideoInterview ? 'bg-[#D4F82C] text-[#111215]' : 'bg-[#E4E7DC] text-[#575A51]'
-                      }`}>
-                        <Video className="w-5 h-5" />
-                      </div>
-                      <div className="space-y-1 flex-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-black text-sm text-[#111215]">
-                            AI Video Interview
-                          </span>
-                          <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                            isAiVideoInterview ? 'border-[#111215] bg-[#111215]' : 'border-[#C2C5BA]'
-                          }`}>
-                            {isAiVideoInterview && <div className="w-1.5 h-1.5 rounded-full bg-[#D4F82C]" />}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-[#575A51] leading-snug">
-                          Live AI voice & webcam pre-screening with automated behavioral & technical evaluation.
-                        </p>
-                        <span className="inline-block mt-0.5 text-[10px] font-bold uppercase tracking-wider text-[#73766C]">
-                          Direct Video Link
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Option 2: ATS Quick Apply Screener */}
-                  <div
-                    onClick={() => handleToggleAiVideo(false)}
-                    className={`p-4 rounded-2xl border-2 transition-all cursor-pointer relative ${
-                      !isAiVideoInterview
-                        ? 'border-[#111215] bg-white shadow-md ring-2 ring-[#D4F82C]'
-                        : 'border-[#E4E7DC] bg-[#F8F9F5]/70 hover:bg-white hover:border-[#D5D9CC]'
-                    }`}
+                    className="p-4 rounded-2xl border-2 border-[#111215] bg-white shadow-md ring-2 ring-[#D4F82C] relative"
                   >
                     <div className="flex items-start gap-3">
                       <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
@@ -3921,6 +3861,7 @@ const RecruiterAllJobs: React.FC = () => {
                               <div className="space-y-1 min-w-0 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span className="font-black text-[#111215] text-xs sm:text-sm truncate">{cand.name}</span>
+                                  {isTrialActive && (
                                   <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-black text-[10px] ${
                                     cand.matchScore >= 75
                                       ? 'border border-amber-300 bg-amber-100 text-amber-900'
@@ -3930,6 +3871,7 @@ const RecruiterAllJobs: React.FC = () => {
                                   }`}>
                                     {cand.matchScore}% Match
                                   </span>
+                                  )}
                                   {cand.experience && cand.experience !== 'N/A' && (
                                     <span className="text-[10px] text-[#575A51] bg-[#F8F9F5] border border-[#E4E7DC] px-2 py-0.5 rounded-full font-bold">
                                       {cand.experience}
@@ -3985,7 +3927,8 @@ const RecruiterAllJobs: React.FC = () => {
                 </div>
               )}
 
-              {/* Delivery Channels Bento Card */}
+              {/* Delivery Channels Bento Card (Free Trial Only) */}
+              {isTrialActive && (
               <div className="p-5 bg-white border border-[#E4E7DC] rounded-2xl space-y-3 shadow-sm">
                 <span className="text-[11px] uppercase font-bold text-[#73766C] block tracking-wider">
                   INVITATION DELIVERY CHANNELS:
@@ -4067,6 +4010,7 @@ const RecruiterAllJobs: React.FC = () => {
                   </div>
                 )}
               </div>
+              )}
 
               {sendingProgressMsg && (
                 <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-2xl text-xs font-bold text-emerald-800 flex items-center gap-2.5 animate-pulse">

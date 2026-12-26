@@ -85,10 +85,12 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import Logo from '../components/Logo';
 import HireXLogo, { HireXMark } from '../components/HireXLogo';
 import { useTheme } from '../context/ThemeContext';
+import { useFreeTrial } from '../hooks/useFreeTrial';
+import { generateRegistrationReceiptPdf } from '../services/enrollmentService';
 import { auth, db } from '../services/firebase';
 import { calculateJobMatchScore, JobMatchResult, CandidateMatchProfile } from '../services/jobMatchService';
 import { speak, stopSpeech } from '../lib/tts';
-import { uploadToS3 } from '../services/s3Service';
+import { uploadToCloudinary } from '../services/api';
 import {
   ScreeningQuestion,
   generateDefaultScreeningQuestions,
@@ -141,6 +143,9 @@ export interface CandidateApplicationInfo {
 
 export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, initialStageFilter }) => {
   const { isDark, toggleTheme } = useTheme();
+  const { isTrialActive } = useFreeTrial();
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [receiptPdfUrl, setReceiptPdfUrl] = useState<string | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -896,12 +901,12 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     setIsUploadingQuickResume(true);
     setAutofetchError(null);
     try {
-      const uploadRes = await uploadToS3(file, 'candidate_resumes');
-      if (uploadRes && uploadRes.url) {
+      const uploadedUrl = await uploadToCloudinary(file, 'auto');
+      if (uploadedUrl) {
         setQuickResumeFile(file);
         setAutofetchedCandidate((prev: any) => ({
           ...(prev || {}),
-          resumeUrl: uploadRes.url,
+          resumeUrl: uploadedUrl,
           resumeName: file.name,
         }));
       }
@@ -947,9 +952,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       // If user uploaded a new quick resume file
       if (quickResumeFile && !resumeUrl) {
         try {
-          const uploadRes = await uploadToS3(quickResumeFile, 'candidate_resumes');
-          if (uploadRes && uploadRes.url) {
-            resumeUrl = uploadRes.url;
+          const uploadedUrl = await uploadToCloudinary(quickResumeFile, 'auto');
+          if (uploadedUrl) {
+            resumeUrl = uploadedUrl;
           }
         } catch (e) {
           console.warn('Quick resume upload failed, proceeding anyway:', e);
@@ -2270,7 +2275,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       setResumeUploadError(null);
       setResumeUploadSuccess(null);
 
-      const uploadedUrl = await uploadToS3(file, 'raw', `candidate_resume_${Date.now()}_${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`);
+      const uploadedUrl = await uploadToCloudinary(file, 'auto');
 
       const candDocId = candidate?.id;
       const candEmail = (candidate?.email || candidate?.profile?.email || editForm.email || '').trim().toLowerCase();
@@ -2365,17 +2370,20 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     }
   };
 
-  // Authentication Handler: Email + Phone Number as Password
+  // Authentication Handler: Email or Enrollment Number + Phone Number as Password
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthLoading(true);
     setAuthError(null);
 
-    const cleanEmail = emailInput.trim().toLowerCase();
+    const rawIdentifier = emailInput.trim();
+    const isEmailLogin = rawIdentifier.includes('@');
+    const cleanEmail = rawIdentifier.toLowerCase();
+    const cleanEnrollment = rawIdentifier.toUpperCase();
     const cleanEnteredDigits = phonePasswordInput.replace(/\D/g, '');
 
-    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-      setAuthError('Please enter a valid email address.');
+    if (!rawIdentifier || (isEmailLogin && !cleanEmail.includes('.'))) {
+      setAuthError('Please enter a valid email address or Enrollment Number.');
       setAuthLoading(false);
       return;
     }
@@ -2387,16 +2395,20 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     }
 
     try {
-      // 1. Query Firestore resumeDumpCandidates by email
+      // 1. Query Firestore resumeDumpCandidates by email or enrollmentNumber
       let matchedDoc: any = null;
-      let snap = await getDocs(query(collection(db, 'resumeDumpCandidates'), where('email', '==', cleanEmail))).catch(() => null);
+      let snap = isEmailLogin
+        ? await getDocs(query(collection(db, 'resumeDumpCandidates'), where('email', '==', cleanEmail))).catch(() => null)
+        : await getDocs(query(collection(db, 'resumeDumpCandidates'), where('enrollmentNumber', '==', cleanEnrollment))).catch(() => null);
 
       if (!snap || snap.empty) {
-        snap = await getDocs(query(collection(db, 'resumeDumpCandidates'), where('profile.email', '==', cleanEmail))).catch(() => null);
+        snap = isEmailLogin
+          ? await getDocs(query(collection(db, 'resumeDumpCandidates'), where('profile.email', '==', cleanEmail))).catch(() => null)
+          : await getDocs(query(collection(db, 'resumeDump'), where('enrollmentNumber', '==', cleanEnrollment))).catch(() => null);
       }
 
       // Check legacy resumeDump if not in primary
-      if (!snap || snap.empty) {
+      if (isEmailLogin && (!snap || snap.empty)) {
         snap = await getDocs(query(collection(db, 'resumeDump'), where('email', '==', cleanEmail))).catch(() => null);
       }
 
@@ -2415,7 +2427,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         matchedDoc = { id: latestDocSnap.id, ...(rawData.profile || {}), ...rawData };
       }
 
-      // Fallback: If not found by exact email equality, search candidates table
+      // Fallback: If not found by exact equality, search candidates table
       if (!matchedDoc) {
         const snapAll = await getDocs(query(collection(db, 'resumeDumpCandidates'))).catch(() => null);
         if (snapAll && !snapAll.empty) {
@@ -2424,7 +2436,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
             const data = d.data();
             const prof = (data.profile && typeof data.profile === 'object') ? data.profile : {};
             const candEmail = String(data.email || prof.email || '').toLowerCase().trim();
-            if (candEmail === cleanEmail) {
+            const candEnroll = String(data.enrollmentNumber || prof.enrollmentNumber || '').toUpperCase().trim();
+            const isMatch = isEmailLogin ? candEmail === cleanEmail : candEnroll === cleanEnrollment;
+            if (isMatch) {
               const t = data.updatedAt?.toMillis?.() || data.createdAt?.toMillis?.() || (data.updatedAt ? new Date(data.updatedAt).getTime() : 0) || 0;
               if (t >= latestTime) {
                 latestTime = t;
@@ -2437,7 +2451,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
       if (!matchedDoc) {
         setAuthError(
-          `No candidate record found for "${cleanEmail}". If you haven't uploaded your resume yet, please upload your resume first to activate your profile.`
+          isEmailLogin
+            ? `No candidate record found for "${cleanEmail}". If you haven't uploaded your resume yet, please upload your resume first to activate your profile.`
+            : `No candidate record found for Enrollment Number "${cleanEnrollment}".`
         );
         setAuthLoading(false);
         return;
@@ -2446,6 +2462,15 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       // Check if blocked / banned
       if (matchedDoc.isBlocked || matchedDoc.isBanned) {
         setAuthError('This candidate account has been suspended or blocked from job matching. Please contact support.');
+        setAuthLoading(false);
+        return;
+      }
+
+      // Enforce Enrollment Consent Signature before allowing login
+      if (matchedDoc.enrollmentStatus === 'pending_signature' || matchedDoc.isEnrollmentSigned === false) {
+        setAuthError(
+          'Your Enrollment Consent Form is pending signature. Please complete your signature using the unique link shared by your recruiter to activate your Enrollment ID and log in.'
+        );
         setAuthLoading(false);
         return;
       }
@@ -2937,9 +2962,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       // If user uploaded a new quick resume file
       if (quickResumeFile && !resumeUrl) {
         try {
-          const uploadRes = await uploadToS3(quickResumeFile, 'candidate_resumes');
-          if (uploadRes && uploadRes.url) {
-            resumeUrl = uploadRes.url;
+          const uploadedUrl = await uploadToCloudinary(quickResumeFile, 'auto');
+          if (uploadedUrl) {
+            resumeUrl = uploadedUrl;
           }
         } catch (e) {
           console.warn('Quick resume upload failed, proceeding anyway:', e);
@@ -3502,81 +3527,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   <span>Share via Email</span>
                 </a>
               </div>
-            </div>
-
-            {/* AI Interviews Section */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C] dark:text-neutral-400 flex items-center gap-1.5">
-                  <Video size={13} className="text-[#8FB305]" />
-                  <span>Completed AI Interviews ({candidateInterviews.length})</span>
-                </span>
-              </div>
-
-              {candidateInterviews.length === 0 ? (
-                <div className="p-4 rounded-2xl border border-dashed border-[#E4E7DC] dark:border-white/10 text-center text-xs text-[#73766C] dark:text-neutral-400">
-                  No AI interviews recorded yet. Completed video & voice interviews will appear here with direct sharing links.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {candidateInterviews.map((iv) => {
-                    const isCopied = copiedLink === (iv.voiceResponseId || iv.id);
-                    return (
-                      <div
-                        key={iv.id}
-                        className="p-3.5 rounded-2xl border border-[#E4E7DC] dark:border-white/10 bg-[#F8F9F5] dark:bg-white/5 flex items-center justify-between gap-3 hover:bg-white dark:hover:bg-white/10 transition-colors"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <h5 className="text-xs font-bold text-[#111215] dark:text-white truncate">
-                              {iv.jobTitle}
-                            </h5>
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${iv.score >= 7.5
-                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                              }`}>
-                              {iv.score}/10
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-[#73766C] dark:text-neutral-400 truncate mt-0.5">
-                            {iv.company} • {iv.recommendation}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleCopyScorecardLink(iv.voiceResponseId || iv.id, 'interview')}
-                            className="px-3 py-1.5 rounded-xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 text-xs font-bold text-[#111215] dark:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-all cursor-pointer flex items-center gap-1 shadow-2xs"
-                          >
-                            {isCopied ? (
-                              <>
-                                <Check size={12} className="text-emerald-600" />
-                                <span className="text-emerald-600">Copied!</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={12} />
-                                <span>Copy Link</span>
-                              </>
-                            )}
-                          </button>
-
-                          <a
-                            href={`/voice-report/${iv.voiceResponseId || iv.id}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="size-8 rounded-xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 text-[#575A51] dark:text-neutral-300 hover:text-[#111215] dark:hover:text-white flex items-center justify-center transition-colors cursor-pointer shadow-2xs"
-                            title="Open dossier"
-                          >
-                            <ExternalLink size={13} />
-                          </a>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
             </div>
 
             {/* Skill Assessments Section */}
@@ -4791,7 +4741,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                       Fast-track your dream role with <span className="underline decoration-[#D4F82C] decoration-4 underline-offset-4">intelligent matching</span>.
                     </h1>
                     <p className="mt-3.5 text-base text-[#575A51] dark:text-neutral-400 max-w-xl leading-relaxed">
-                      Log in to track your hiring stages, take autonomous AI voice interviews, view skill match scores, and 1-click apply to top companies.
+                      Log in to track your hiring stages, view skill match scores, and 1-click apply to top companies.
                     </p>
                   </div>
 
@@ -5033,18 +4983,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                     </div>
 
                     <div className="space-y-2 pt-2">
-                      {oneTapApplySuccess.hasInterview && (
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/interview/video/${oneTapApplySuccess.jobId}`)}
-                          className="w-full h-11 sm:h-12 rounded-2xl bg-[#D4F82C] hover:bg-[#C2E820] text-[#111215] font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <Sparkles size={16} />
-                          <span>Start Autonomous AI Assessment</span>
-                          <ArrowRight size={16} />
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         onClick={() => {
@@ -5488,19 +5426,19 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                       {/* Email Field */}
                       <div className="space-y-1.5">
                         <label className="block text-xs font-bold text-[#111215] dark:text-neutral-200 uppercase tracking-wider">
-                          Email Address
+                          Email Address or Enrollment Number
                         </label>
                         <div className="relative flex items-center">
                           <span className="absolute left-3.5 text-[#73766C] dark:text-neutral-500 pointer-events-none">
                             <Mail size={17} />
                           </span>
                           <input
-                            type="email"
+                            type="text"
                             required
                             value={emailInput}
                             onChange={(e) => setEmailInput(e.target.value)}
-                            placeholder="e.g. candidate@example.com"
-                            autoComplete="email"
+                            placeholder="e.g. candidate@example.com or SRK26-XXXXXX"
+                            autoComplete="username"
                             className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC] dark:border-white/10 text-sm text-[#111215] dark:text-white placeholder-[#73766C]/60 dark:placeholder-neutral-500 focus:outline-none focus:border-[#111215] dark:focus:border-[#D4F82C] focus:bg-white dark:focus:bg-[#15161A] transition-all"
                           />
                         </div>
@@ -5831,6 +5769,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                     </span>
                   </button>
 
+                  {isTrialActive && (
+                  <>
                   <button
                     type="button"
                     onClick={() => goToTab('assessments')}
@@ -5858,6 +5798,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                       <span>Assessment Results</span>
                     </span>
                   </button>
+                  </>
+                  )}
 
                   <button
                     type="button"
@@ -5995,7 +5937,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               <span className="text-xs truncate">Shortlisted</span>
             </button>
 
-            {/* Item 4: Assessments */}
+            {/* Item 4 & 5: Assessments (Free Trial Only) */}
+            {isTrialActive && (
+            <>
             <button
               type="button"
               onClick={() => goToTab('assessments')}
@@ -6014,7 +5958,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               <span className="text-xs truncate">Assessments</span>
             </button>
 
-            {/* Item 5: Assessment Results */}
             <button
               type="button"
               onClick={() => goToTab('assessment-results')}
@@ -6032,6 +5975,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               />
               <span className="text-xs truncate">Assessment Results</span>
             </button>
+            </>
+            )}
 
             {/* Item 4: My Resume */}
             <button
@@ -6222,11 +6167,29 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                       Welcome back, {candidateDisplayName}
                     </h1>
                     <p className="mt-1 text-sm text-[#575A51] dark:text-neutral-400">
-                      Track your job applications, scheduled AI interview rounds, and personalized matches in real time.
+                      Track your job applications, interview rounds, and personalized matches in real time.
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {candidate?.enrollmentNumber && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] text-[#D4F82C] px-3 py-2 text-xs font-mono font-bold">
+                        ID: {candidate.enrollmentNumber}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pdfBlob = generateRegistrationReceiptPdf(candidate);
+                        const url = URL.createObjectURL(pdfBlob);
+                        setReceiptPdfUrl(url);
+                        setShowReceiptModal(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#111215] dark:text-white shadow-xs transition-colors hover:bg-[#F8F9F5] dark:hover:bg-white/10 cursor-pointer"
+                    >
+                      <FileText size={14} className="text-emerald-600" />
+                      <span>Registration Receipt</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => goToTab('matches')}
@@ -6508,9 +6471,15 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                             <div className="flex-1 flex flex-col justify-between">
                               <div>
                                 <div className="flex items-center justify-between mb-2">
-                                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-[#D4F82C] text-[#111215]">
-                                    {matchItem.overallScore}% Fit
-                                  </span>
+                                  {isTrialActive ? (
+                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-[#D4F82C] text-[#111215]">
+                                      {matchItem.overallScore}% Fit
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[#E4E7DC] dark:bg-white/10 text-[#575A51] dark:text-neutral-300">
+                                      Open Role
+                                    </span>
+                                  )}
                                   <span className="text-[10px] text-[#73766C] dark:text-neutral-400 font-medium">
                                     {jobType}
                                   </span>
@@ -6767,6 +6736,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                           {/* Top Badges */}
                           <div className="space-y-3">
                             <div className="flex items-center justify-between gap-2">
+                              {isTrialActive && (
                               <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-black shadow-xs ${matchItem.overallScore >= 80
                                   ? 'bg-[#D4F82C] text-[#111215]'
                                   : matchItem.overallScore >= 60
@@ -6776,6 +6746,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                                 <Sparkles size={11} className={matchItem.overallScore >= 80 ? 'fill-[#111215]' : ''} />
                                 <span>{matchItem.overallScore}% • {matchItem.matchGrade}</span>
                               </span>
+                              )}
 
                               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-[#E4E7DC] dark:border-white/10 text-[#73766C] dark:text-neutral-400 bg-[#F8F9F5] dark:bg-[#1D1F24]">
                                 #{job.accessCode}
@@ -7099,7 +7070,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
                             {/* Status Badge */}
                             <div className="flex items-center gap-1.5 self-start sm:self-auto shrink-0">
-                              {((matchItem && matchItem.overallScore !== undefined) || appInfo.matchScore !== undefined) && (
+                              {isTrialActive && ((matchItem && matchItem.overallScore !== undefined) || appInfo.matchScore !== undefined) && (
                                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-[#D4F82C] text-[#111215] shadow-xs flex items-center gap-1">
                                   <Sparkles size={11} className="fill-[#111215]" />
                                   <span>{matchItem?.overallScore ?? appInfo.matchScore}% Match</span>
@@ -7822,7 +7793,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                       </div>
                     </div>
 
-                    {/* Category Navigation Selector (All / AI Interviews / Skill Assessments) */}
+                    {/* Category Navigation Selector (All / Skill Assessments) */}
                     <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#E4E7DC] dark:border-white/10">
                       <button
                         type="button"
@@ -7833,18 +7804,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                           }`}
                       >
                         <Layers size={13} />
-                        <span>All Evaluations ({totalEvaluations})</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setResultsCategory('interviews')}
-                        className={`px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${resultsCategory === 'interviews'
-                            ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] shadow-xs'
-                            : 'bg-[#F8F9F5] dark:bg-white/5 text-[#575A51] dark:text-neutral-400 hover:text-[#111215] dark:hover:text-white'
-                          }`}
-                      >
-                        <Video size={13} />
-                        <span>AI Video & Voice Interviews ({totalInterviews})</span>
+                        <span>All Evaluations ({totalAssessments})</span>
                       </button>
                       <button
                         type="button"
@@ -8025,14 +7985,14 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         <div key={i} className="h-64 rounded-3xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 p-5 animate-pulse" />
                       ))}
                     </div>
-                  ) : totalEvaluations === 0 ? (
+                  ) : totalAssessments === 0 ? (
                     <div className="p-12 text-center rounded-3xl border border-dashed border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] space-y-4">
                       <div className="size-12 rounded-2xl bg-[#F8F9F5] dark:bg-white/5 flex items-center justify-center mx-auto text-[#73766C]">
                         <Award size={24} />
                       </div>
                       <h3 className="text-base font-bold text-[#111215] dark:text-white">No Evaluation Results Recorded</h3>
                       <p className="text-xs text-[#575A51] dark:text-neutral-400 max-w-md mx-auto">
-                        You haven't completed any assessments or AI interviews yet. Take evaluations to generate verified candidate dossiers and recruiter scorecards.
+                        You haven't completed any skill assessments yet. Take evaluations to generate verified candidate dossiers and recruiter scorecards.
                       </p>
                       <button
                         type="button"
@@ -8045,144 +8005,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
-                      {/* ── 1. RENDER AI INTERVIEW CARDS (If category is 'interviews' or 'all') ── */}
-                      {(resultsCategory === 'interviews' || resultsCategory === 'all') &&
-                        filteredInterviews.map((interview) => {
-                          const isShortlist = interview.score >= 7.5 || String(interview.recommendation || '').toLowerCase().includes('shortlist');
-                          const isHold = !isShortlist && (interview.score >= 5.5 || String(interview.recommendation || '').toLowerCase().includes('hold'));
-                          const dateFormatted = interview.submittedAt?.toDate
-                            ? interview.submittedAt.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-                            : 'Recently';
-
-                          const isCopied = copiedLink === (interview.voiceResponseId || interview.id);
-
-                          return (
-                            <div
-                              key={`interview_${interview.id}`}
-                              className="rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-5 sm:p-6 shadow-xs hover:border-[#111215]/30 dark:hover:border-white/20 hover:shadow-lg transition-all flex flex-col justify-between group relative"
-                            >
-                              <div className="space-y-3.5">
-                                {/* Card Header: Type Pill & Status Badge */}
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-[#F8F9F5] dark:bg-white/5 text-[#575A51] dark:text-neutral-300 border border-[#E4E7DC] dark:border-white/10 inline-flex items-center gap-1.5">
-                                      <Video size={11} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                                      <span>{interview.type === 'voice' ? 'Voice Interview' : 'AI Video Interview'}</span>
-                                    </span>
-                                    <span className="text-[10px] font-mono font-medium text-[#73766C] dark:text-neutral-500">
-                                      #{String(interview.voiceResponseId || interview.id).slice(-6).toUpperCase()}
-                                    </span>
-                                  </div>
-
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#F8F9F5] dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[#111215] dark:text-white">
-                                    <span
-                                      className={`size-1.5 rounded-full ${isShortlist
-                                          ? 'bg-emerald-500'
-                                          : isHold
-                                            ? 'bg-amber-500'
-                                            : 'bg-[#73766C]'
-                                        }`}
-                                    />
-                                    <span>{isShortlist ? 'Shortlisted' : isHold ? 'Under Review' : 'Evaluated'}</span>
-                                  </span>
-                                </div>
-
-                                {/* Interview Job Title & Company */}
-                                <div>
-                                  <h3 className="text-base sm:text-lg font-bold text-[#111215] dark:text-white group-hover:text-[#8FB305] dark:group-hover:text-[#D4F82C] transition-colors line-clamp-1">
-                                    {interview.jobTitle}
-                                  </h3>
-                                  <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-[#73766C] dark:text-neutral-400">
-                                    <span className="flex items-center gap-1 font-medium text-[#111215] dark:text-neutral-200">
-                                      <Building2 size={12} className="text-[#8FB305]" />
-                                      <span>{interview.company}</span>
-                                    </span>
-                                    <span>•</span>
-                                    <span className="flex items-center gap-1">
-                                      <Calendar size={12} className="text-[#8FB305]" />
-                                      <span>{dateFormatted}</span>
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {/* Score & Evaluation Inset Box */}
-                                <div className="p-3.5 rounded-2xl bg-[#F8F9F5] dark:bg-white/[0.03] border border-[#E4E7DC]/80 dark:border-white/5 space-y-2.5">
-                                  <div className="flex items-baseline justify-between">
-                                    <div>
-                                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C] dark:text-neutral-400 block mb-0.5">
-                                        AI Evaluation Score
-                                      </span>
-                                      <div className="flex items-baseline gap-1">
-                                        <span className="text-3xl font-black tracking-tight text-[#111215] dark:text-white">
-                                          {interview.score}
-                                        </span>
-                                        <span className="text-xs font-bold text-[#73766C] dark:text-neutral-400">
-                                          / 10
-                                        </span>
-                                      </div>
-                                    </div>
-
-                                    <div className="text-right">
-                                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C] dark:text-neutral-400 block mb-0.5">
-                                        Evaluation Matrix
-                                      </span>
-                                      <span className="text-[10px] font-semibold text-[#575A51] dark:text-neutral-300 bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 px-2 py-0.5 rounded-md inline-flex items-center gap-1 shadow-2xs">
-                                        <CheckCircle2 size={11} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                                        <span>10-Param Verified</span>
-                                      </span>
-                                    </div>
-                                  </div>
-
-                                  {/* Progress Track */}
-                                  <div className="w-full h-1.5 rounded-full bg-[#E4E7DC] dark:bg-white/10 overflow-hidden mt-1">
-                                    <div
-                                      className="h-full rounded-full bg-[#111215] dark:bg-[#D4F82C] transition-all duration-500"
-                                      style={{ width: `${Math.min(100, Math.max(5, interview.scorePercent || (interview.score * 10)))}%` }}
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Card Action Footer */}
-                              <div className="mt-5 pt-3.5 border-t border-[#E4E7DC] dark:border-white/10 flex items-center justify-between gap-2">
-                                <a
-                                  href={`/voice-report/${interview.voiceResponseId || interview.id}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="flex-1 py-2 px-3.5 rounded-xl text-xs font-bold bg-[#111215] dark:bg-[#D4F82C] text-white dark:text-[#111215] hover:opacity-90 transition-all cursor-pointer shadow-xs flex items-center justify-center gap-1.5"
-                                >
-                                  <FileText size={13} />
-                                  <span>View Executive Dossier</span>
-                                </a>
-
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyScorecardLink(interview.voiceResponseId || interview.id, 'interview')}
-                                  className="size-8 rounded-xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 text-[#575A51] dark:text-neutral-300 hover:text-[#111215] dark:hover:text-white transition-all cursor-pointer shadow-2xs flex items-center justify-center shrink-0"
-                                  title="Copy shareable dossier link"
-                                >
-                                  {isCopied ? (
-                                    <Check size={14} className="text-emerald-600" />
-                                  ) : (
-                                    <Share2 size={13} />
-                                  )}
-                                </button>
-
-                                <a
-                                  href={`/voice-report/${interview.voiceResponseId || interview.id}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="size-8 rounded-xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 text-[#575A51] dark:text-neutral-300 hover:text-[#111215] dark:hover:text-white transition-all cursor-pointer shadow-2xs flex items-center justify-center shrink-0"
-                                  title="Open dossier in new tab"
-                                >
-                                  <ExternalLink size={13} />
-                                </a>
-                              </div>
-                            </div>
-                          );
-                        })}
-
-                      {/* ── 2. RENDER SKILL ASSESSMENT CARDS (If category is 'assessments' or 'all') ── */}
+                      {/* ── RENDER SKILL ASSESSMENT CARDS ── */}
                       {(resultsCategory === 'assessments' || resultsCategory === 'all') &&
                         filteredAssessments.map((submission) => {
                           const score = Number(submission.score) || 0;
@@ -8393,7 +8216,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         </div>
                         <div>
                           <span className="text-xs font-bold text-[#111215] dark:text-white">
-                            {isUploadingResume ? 'Uploading resume to secure S3 storage...' : 'Click to Upload or Replace Resume'}
+                            {isUploadingResume ? 'Uploading resume to Cloudinary storage...' : 'Click to Upload or Replace Resume'}
                           </span>
                           <p className="text-[11px] mt-0.5 text-[#73766C] dark:text-neutral-400">
                             Supports PDF, DOC, DOCX up to 15MB. Updating automatically syncs with all active job applications.
@@ -9224,20 +9047,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         Close
                       </button>
 
-                      {(modalJob.isAiVideoInterview || liveJob.isAiVideoInterview || modalJob.interviewMode || liveJob.interviewMode || modalJob.accessCode || liveJob.accessCode || modalJob.interviewLink || liveJob.interviewLink) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const candEmailParam = candEmail ? `?email=${encodeURIComponent(candEmail)}&name=${encodeURIComponent(editForm.name || candidate?.name || '')}` : '';
-                            navigate(`/interview/video/${modalJob.id}${candEmailParam}`);
-                          }}
-                          className="px-5 py-2.5 rounded-full text-xs font-bold bg-[#D4F82C] text-[#111215] hover:bg-[#c7eb22] flex items-center gap-1.5 shadow-sm cursor-pointer"
-                        >
-                          <Sparkles size={13} />
-                          <span>Start AI Interview</span>
-                        </button>
-                      )}
-
                       <button
                         type="button"
                         disabled={isModalApplied}
@@ -9314,6 +9123,88 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         </div>
       )}
 
+      {/* On-Demand Registration Receipt PDF Modal (Generated from Database, No Cloudinary) */}
+      {showReceiptModal && candidate && (() => {
+        const activePdfUrl = receiptPdfUrl || (() => {
+          const blob = generateRegistrationReceiptPdf(candidate);
+          return URL.createObjectURL(blob);
+        })();
+        return (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-xs p-3 sm:p-5"
+          onClick={() => {
+            if (receiptPdfUrl) URL.revokeObjectURL(receiptPdfUrl);
+            setReceiptPdfUrl(null);
+            setShowReceiptModal(false);
+          }}
+        >
+          <div
+            className="w-full max-w-3xl rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-4 sm:p-6 shadow-2xl space-y-4 flex flex-col max-h-[92vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E7DC] dark:border-white/10 pb-3">
+              <div>
+                <h3 className="text-base font-black text-[#111215] dark:text-white">
+                  SRK Registration Receipt (PDF)
+                </h3>
+                <p className="text-[11px] text-[#73766C] dark:text-neutral-400">
+                  Generated live from database • Enrollment No: <span className="font-mono font-bold text-[#111215] dark:text-[#D4F82C]">{candidate.enrollmentNumber || 'N/A'}</span>
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={activePdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-[#F8F9F5] dark:bg-white/5 text-[#111215] dark:text-white px-3.5 py-2 text-xs font-bold hover:opacity-90"
+                >
+                  <ExternalLink size={13} />
+                  <span>Open PDF</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pdfBlob = generateRegistrationReceiptPdf(candidate);
+                    const url = URL.createObjectURL(pdfBlob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `SRK_Receipt_${candidate.enrollmentNumber || candidate.id || 'candidate'}.pdf`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] dark:bg-[#D4F82C] text-white dark:text-[#111215] px-4 py-2 text-xs font-bold hover:opacity-90 cursor-pointer"
+                >
+                  <Download size={14} />
+                  <span>Download Receipt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (receiptPdfUrl) URL.revokeObjectURL(receiptPdfUrl);
+                    setReceiptPdfUrl(null);
+                    setShowReceiptModal(false);
+                  }}
+                  className="p-1.5 rounded-full hover:bg-[#F8F9F5] dark:hover:bg-white/10 text-[#73766C] cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-[460px] rounded-2xl border border-[#E4E7DC] dark:border-white/10 overflow-hidden bg-neutral-100 dark:bg-black">
+              <iframe
+                src={activePdfUrl}
+                className="w-full h-[520px] border-0"
+                title="SRK Registration Receipt PDF"
+              />
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
       {/* Native App-like Mobile Bottom Navigation Bar */}
       <nav aria-label="Candidate Navigation" className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#0c0c10]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/10 px-2 py-2 flex items-center justify-around shadow-2xl safe-area-inset-bottom">
         {/* Dashboard */}
@@ -9372,7 +9263,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           <span className="text-[10px] mt-0.5 tracking-tight">Applied</span>
         </button>
 
-        {/* Assessments */}
+        {/* Assessments (Free Trial Only) */}
+        {isTrialActive && (
         <button
           type="button"
           onClick={() => goToTab('assessments')}
@@ -9384,6 +9276,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           <FileCheck size={20} />
           <span className="text-[10px] mt-0.5 tracking-tight">Tests</span>
         </button>
+        )}
 
         {/* Resume */}
         <button

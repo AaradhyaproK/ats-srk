@@ -12,6 +12,8 @@ import { useTheme } from '../context/ThemeContext';
 import { useMessageBox } from '../components/MessageBox';
 import Logo from '../components/Logo';
 import AdminApiTester from './AdminApiTester';
+import { useFreeTrial } from '../hooks/useFreeTrial';
+import { startFreeTrial, endFreeTrial } from '../services/freeTrialService';
 
 const AdminDashboard: React.FC = () => {
   // Real-time Data State
@@ -39,6 +41,8 @@ const AdminDashboard: React.FC = () => {
   const messageBox = useMessageBox();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const navigate = useNavigate();
+  const { trialState, isTrialActive, daysRemaining } = useFreeTrial();
+  const [trialUpdating, setTrialUpdating] = useState(false);
 
   // API Settings State
   const [webhookUrl, setWebhookUrl] = useState('https://my-hrms.com/webhooks/candidate-reports');
@@ -957,6 +961,77 @@ const AdminDashboard: React.FC = () => {
 
           {activeTab === 'overview' && (
             <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-300">
+              {/* 1-Month Free Trial Management Card */}
+              <div className="p-5 sm:p-6 rounded-3xl border border-gray-200 dark:border-white/10 bg-white dark:bg-zinc-900 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-sm font-black text-gray-900 dark:text-white">
+                      1-Month Free Trial Controls
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                        isTrialActive
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                          : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30'
+                      }`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${isTrialActive ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                      {isTrialActive ? `Active • ${daysRemaining} day(s) left` : 'Free Trial Ended'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    Controls access to <strong>Automated Emails &amp; WhatsApp (Baileys API)</strong>, <strong>Resume Match Score</strong>, <strong>AI JD Ingestion</strong> (Smart Parse / File / Paste / Web Link), and <strong>Assessments</strong>.
+                    {isTrialActive && trialState.trialEndsAt ? (
+                      <> Ends on <strong>{new Date(trialState.trialEndsAt).toLocaleDateString()}</strong>.</>
+                    ) : (
+                      <> Currently disabled — only manual job creation &amp; local resume parsing are active.</>
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={trialUpdating}
+                    onClick={async () => {
+                      setTrialUpdating(true);
+                      try {
+                        await startFreeTrial(auth.currentUser?.email || 'admin');
+                        messageBox.showSuccess('1-Month Free Trial activated (30 days). Trial features are now enabled.');
+                      } catch (err: any) {
+                        messageBox.showError(err?.message || 'Failed to activate free trial.');
+                      } finally {
+                        setTrialUpdating(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
+                  >
+                    {isTrialActive ? 'Reset 1-Month Free Trial' : 'Give 1-Month Free Trial'}
+                  </button>
+
+                  {isTrialActive && (
+                    <button
+                      type="button"
+                      disabled={trialUpdating}
+                      onClick={async () => {
+                        setTrialUpdating(true);
+                        try {
+                          await endFreeTrial(auth.currentUser?.email || 'admin');
+                          messageBox.showSuccess('Free Trial ended. Automated Emails/WhatsApp, Match Score, and AI JD Ingestion are now removed.');
+                        } catch (err: any) {
+                          messageBox.showError(err?.message || 'Failed to end free trial.');
+                        } finally {
+                          setTrialUpdating(false);
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
+                    >
+                      End Free Trial
+                    </button>
+                  )}
+                </div>
+              </div>
+
               {/* Stats Rows */}
               <div ref={statsRef} className="space-y-6 sm:space-y-8">
                 

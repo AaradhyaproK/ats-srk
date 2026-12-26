@@ -13,6 +13,7 @@ import DashboardSidebar from './ui/dashboard-sidebar';
 import RecruiterRateLimitBanner from './RecruiterRateLimitBanner';
 import WhatsAppConnectModal from './WhatsAppConnectModal';
 import { fetchWhatsAppStatus, getStoredSessionId, getStoredPasscode } from '../services/waSenderService';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 
 const LayoutContent: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   const { user, userProfile, loading: authLoading } = useAuth();
@@ -20,6 +21,7 @@ const LayoutContent: React.FC<{ children?: React.ReactNode }> = ({ children }) =
   const location = useLocation();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = React.useState(false);
+  const { isTrialActive } = useFreeTrial();
   const [waRealStatus, setWaRealStatus] = React.useState<'CONNECTED' | 'DISCONNECTED' | 'CHECKING'>('CHECKING');
 
   React.useEffect(() => {
@@ -160,7 +162,7 @@ const LayoutContent: React.FC<{ children?: React.ReactNode }> = ({ children }) =
             <div className="flex items-center gap-2">
               {user ? (
                 <>
-                  {userProfile?.role === 'recruiter' && (
+                  {userProfile?.role === 'recruiter' && isTrialActive && (
                     <button
                       type="button"
                       onClick={() => setIsWhatsAppModalOpen(true)}
@@ -367,7 +369,9 @@ const LayoutContent: React.FC<{ children?: React.ReactNode }> = ({ children }) =
                     <Link to="/recruiter/interview/create" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/interview/create') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-plus-circle w-5 text-center"></i> Post Job</Link>
                     <Link to="/recruiter/add-candidate" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/add-candidate') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-user-plus w-5 text-center"></i> Add Candidate</Link>
                     <Link to="/recruiter/all-jobs" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/all-jobs') || isActive('/recruiter/interviews') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-briefcase w-5 text-center"></i> All Jobs</Link>
-                    <Link to="/recruiter/tests" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/tests') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-file-signature w-5 text-center text-emerald-500"></i> Assessments</Link>
+                    {isTrialActive && (
+                      <Link to="/recruiter/tests" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/tests') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-file-signature w-5 text-center text-emerald-500"></i> Assessments</Link>
+                    )}
                     <Link to="/recruiter/hot-leads" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/hot-leads') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-fire w-5 text-center text-amber-500"></i> Candidate Responses</Link>
                     <Link to="/recruiter/pipeline" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/pipeline') || isActive('/recruiter/kanban') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-tasks w-5 text-center text-blue-500"></i> Pipeline Kanban</Link>
                     <Link to="/recruiter/resume-dump" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium ${isActive('/recruiter/resume-dump') ? 'bg-primary/10 text-primary' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5 hover:text-gray-900 dark:hover:text-white'}`}><i className="fas fa-archive w-5 text-center"></i> Resume Dump</Link>
@@ -431,10 +435,12 @@ const LayoutContent: React.FC<{ children?: React.ReactNode }> = ({ children }) =
     )}
 
       {/* WhatsApp API Connect Credentials Modal */}
+      {isTrialActive && (
       <WhatsAppConnectModal
         isOpen={isWhatsAppModalOpen}
         onClose={() => setIsWhatsAppModalOpen(false)}
       />
+      )}
     </div>
   );
 };

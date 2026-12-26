@@ -28,6 +28,7 @@ import {
 } from '../services/deepgramService';
 import { VoiceCallRecorder } from '../services/voiceCallRecorder';
 import { uploadToS3 } from '../services/s3Service';
+import { uploadToCloudinary } from '../services/api';
 import { readResumeText } from '../services/resumeService';
 import HireXLogo, { HireXMark } from '../components/HireXLogo';
 
@@ -256,9 +257,8 @@ export const CandidateVoiceInterview: React.FC = () => {
         }
       }
 
-      // 3. Upload to AWS S3 bucket
-      const s3Name = `resumes/${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-      uploadToS3(file, 'raw', s3Name)
+      // 3. Upload resume to Cloudinary
+      uploadToCloudinary(file, 'auto')
         .then(uploadedUrl => {
           setResumeUrl(uploadedUrl);
         })

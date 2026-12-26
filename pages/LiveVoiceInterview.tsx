@@ -35,7 +35,7 @@ import {
 import { resolveJobOrInterviewDocument } from '../services/jobResolutionService';
 import { evaluateVoiceInterviewSession, saveVoiceInterviewResponse } from '../services/voiceInterviewService';
 import { readResumeText, analyzeResumeText, saveResumeDumpCandidate, ParsedResumeProfile } from '../services/resumeService';
-import { generateInterviewQuestions } from '../services/api';
+import { generateInterviewQuestions, uploadToCloudinary } from '../services/api';
 import { uploadToS3 } from '../services/s3Service';
 import { getCandidateRateLimitReachedMessage, isRateLimitReached, loadCompanyRateLimitStatus, recordCandidateSubmission } from '../services/rateLimitService';
 import { db } from '../services/firebase';
@@ -577,7 +577,7 @@ export const LiveVoiceInterview: React.FC = () => {
           return undefined;
         }
       }) : undefined,
-      resume ? uploadToS3(resume.file, 'raw', `resumes/${Date.now()}_${resume.file.name.replace(/[^\w.-]/g, '_')}`).catch(() => undefined) : undefined,
+      resume ? uploadToCloudinary(resume.file, 'auto').catch(() => undefined) : undefined,
     ]);
 
     const finalResumeUrl = uploadedResumeUrl || existingResumeUrl || '';

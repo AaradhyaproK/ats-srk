@@ -44,8 +44,14 @@ import {
   ParsedResumeProfile
 } from '../services/resumeService';
 import { uploadToCloudinary } from '../services/api';
+import {
+  generateUniqueEnrollmentNumber,
+  generateSignatureToken,
+  getEnrollmentSignatureLink
+} from '../services/enrollmentService';
 import { LocationCityInput } from '../components/LocationCityInput';
 import { EducationInput } from '../components/EducationInput';
+import { QuickFieldNotesHelper } from '../components/QuickFieldNotesHelper';
 
 type TabMode = 'upload' | 'manual' | 'bulk';
 
@@ -88,12 +94,21 @@ export const AddCandidate: React.FC = () => {
   const [additionalNotes, setAdditionalNotes] = useState<string>('');
   const [existingCandidateAlert, setExistingCandidateAlert] = useState<ExistingCandidateMatch | null>(null);
 
-  // Manual Candidate Form State
+  // Manual Candidate Form State (SRK Training Centre & Job Placement Candidate Details)
   const [manualForm, setManualForm] = useState({
     name: '',
     email: '',
     phone: '',
+    whatsappNo: '',
+    residentialAddress: '',
+    reference1Name: '',
+    reference1Mobile: '',
+    reference2Name: '',
+    reference2Mobile: '',
+    dob: '',
     gender: 'Male',
+    maritalStatus: 'Unmarried',
+    currentCompanyName: '',
     currentTitle: '',
     totalExperienceYears: '',
     experienceMonths: '0',
@@ -106,13 +121,20 @@ export const AddCandidate: React.FC = () => {
     educationDegree: '',
     educationInstitution: '',
     educationYear: '',
+    otherCourses: '',
     noticePeriod: 'Immediate',
     currentSalary: '',
     expectedSalary: '',
+    referenceGivenBy: '',
+    registrationAmount: '',
+    paymentMode: 'Cash',
     summary: '',
     notes: '',
     preferredScreeningLanguage: 'English' as 'English' | 'Hindi' | 'Marathi',
   });
+  const [manualPhotoFile, setManualPhotoFile] = useState<File | null>(null);
+  const [manualPhotoPreview, setManualPhotoPreview] = useState<string>('');
+  const manualPhotoInputRef = useRef<HTMLInputElement>(null);
   const [manualFile, setManualFile] = useState<File | null>(null);
   const [isManualSaving, setIsManualSaving] = useState(false);
 
@@ -128,7 +150,10 @@ export const AddCandidate: React.FC = () => {
     name: string;
     email: string;
     id?: string;
+    enrollmentNumber?: string;
+    signatureLink?: string;
   } | null>(null);
+  const [copiedSignatureLink, setCopiedSignatureLink] = useState(false);
 
   // Copied link state
   const [copiedUploadPortalLink, setCopiedUploadPortalLink] = useState(false);
@@ -250,7 +275,9 @@ export const AddCandidate: React.FC = () => {
         setUploadedResumeUrl(finalResumeUrl);
       }
 
-      setProcessStep('Saving to candidate database...');
+      setProcessStep('Generating unique enrollment ID & saving candidate...');
+      const enrollmentNumber = await generateUniqueEnrollmentNumber();
+      const signatureToken = generateSignatureToken();
       const savedCandidateId = await saveResumeDumpCandidate({
         recruiterUID: recruiterUid,
         teamId: (userProfile as any)?.teamId || undefined,
@@ -280,13 +307,18 @@ export const AddCandidate: React.FC = () => {
         mimeType: selectedFile?.type,
         fileSize: selectedFile?.size,
         additionalText: additionalNotes,
-        source: 'resume_dump'
+        source: 'resume_dump',
+        enrollmentNumber,
+        signatureToken,
+        requireEnrollmentSignature: true
       });
 
       setLastSavedCandidate({
         name: parsedCandidate.name || 'Candidate',
         email: parsedCandidate.email || '',
-        id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined
+        id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined,
+        enrollmentNumber,
+        signatureLink: getEnrollmentSignatureLink(signatureToken)
       });
 
       messageBox.showSuccess(`Candidate "${parsedCandidate.name}" saved successfully to resume pool!`);
@@ -332,6 +364,11 @@ export const AddCandidate: React.FC = () => {
         mimeType = manualFile.type;
       }
 
+      let photoUrl = '';
+      if (manualPhotoFile) {
+        photoUrl = await uploadToCloudinary(manualPhotoFile, 'image').catch(() => '');
+      }
+
       const skillsArray = manualForm.skills
         .split(',')
         .map((s) => s.trim())
@@ -345,7 +382,17 @@ export const AddCandidate: React.FC = () => {
         name: manualForm.name.trim(),
         email: manualForm.email.trim(),
         phone: manualForm.phone.trim(),
+        whatsappNo: manualForm.whatsappNo.trim(),
+        residentialAddress: manualForm.residentialAddress.trim(),
+        reference1Name: manualForm.reference1Name.trim(),
+        reference1Mobile: manualForm.reference1Mobile.trim(),
+        reference2Name: manualForm.reference2Name.trim(),
+        reference2Mobile: manualForm.reference2Mobile.trim(),
+        dob: manualForm.dob.trim(),
+        dateOfBirth: manualForm.dob.trim(),
         gender: manualForm.gender,
+        maritalStatus: manualForm.maritalStatus,
+        currentCompanyName: manualForm.currentCompanyName.trim(),
         currentTitle: manualForm.currentTitle.trim(),
         totalExperienceYears: Number(combinedExp.toFixed(1)),
         experienceYears: expYearsNum,
@@ -379,12 +426,17 @@ export const AddCandidate: React.FC = () => {
         currentSalary: manualForm.currentSalary.trim(),
         expectedSalary: manualForm.expectedSalary.trim(),
         noticePeriod: manualForm.noticePeriod.trim(),
-        preferredScreeningLanguage: manualForm.preferredScreeningLanguage,
-        aiCallConsentStatus: 'pending',
+        otherCourses: manualForm.otherCourses.trim(),
+        referenceGivenBy: manualForm.referenceGivenBy.trim(),
+        registrationAmount: manualForm.registrationAmount.trim(),
+        paymentMode: manualForm.paymentMode,
+        photoUrl,
         parsingMethod: 'deterministic',
         parserVersion: 1
       };
 
+      const enrollmentNumber = await generateUniqueEnrollmentNumber();
+      const signatureToken = generateSignatureToken();
       const savedCandidateId = await saveResumeDumpCandidate({
         recruiterUID: recruiterUid,
         teamId: (userProfile as any)?.teamId || undefined,
@@ -401,13 +453,18 @@ export const AddCandidate: React.FC = () => {
         mimeType: mimeType || 'text/plain',
         fileSize: fileSize || 0,
         additionalText: manualForm.notes.trim(),
-        source: 'resume_dump'
+        source: 'resume_dump',
+        enrollmentNumber,
+        signatureToken,
+        requireEnrollmentSignature: true
       });
 
       setLastSavedCandidate({
         name: manualForm.name,
         email: manualForm.email,
-        id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined
+        id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined,
+        enrollmentNumber,
+        signatureLink: getEnrollmentSignatureLink(signatureToken)
       });
 
       messageBox.showSuccess(`Candidate "${manualForm.name}" registered successfully!`);
@@ -417,7 +474,16 @@ export const AddCandidate: React.FC = () => {
         name: '',
         email: '',
         phone: '',
+        whatsappNo: '',
+        residentialAddress: '',
+        reference1Name: '',
+        reference1Mobile: '',
+        reference2Name: '',
+        reference2Mobile: '',
+        dob: '',
         gender: 'Male',
+        maritalStatus: 'Unmarried',
+        currentCompanyName: '',
         currentTitle: '',
         totalExperienceYears: '',
         experienceMonths: '0',
@@ -430,12 +496,19 @@ export const AddCandidate: React.FC = () => {
         educationDegree: '',
         educationInstitution: '',
         educationYear: '',
+        otherCourses: '',
         noticePeriod: 'Immediate',
         currentSalary: '',
         expectedSalary: '',
+        referenceGivenBy: '',
+        registrationAmount: '',
+        paymentMode: 'Cash',
         summary: '',
-        notes: ''
+        notes: '',
+        preferredScreeningLanguage: 'English'
       });
+      setManualPhotoFile(null);
+      setManualPhotoPreview('');
       setManualFile(null);
     } catch (err: any) {
       console.error('Manual candidate registration error:', err);
@@ -588,7 +661,7 @@ export const AddCandidate: React.FC = () => {
                   }`}
                 >
                   <UploadCloud className="w-3.5 h-3.5" />
-                  <span>Upload Resume (AI Parse)</span>
+                  <span>Upload Resume (Local Parse)</span>
                 </button>
 
                 <button
@@ -633,33 +706,76 @@ export const AddCandidate: React.FC = () => {
       <main className="flex-1 p-4 sm:p-6 lg:p-8 space-y-6">
         {/* Success Banner */}
         {lastSavedCandidate && (
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-800 flex items-center justify-between gap-4 animate-in fade-in shadow-xs">
-            <div className="flex items-center gap-3">
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-              <div className="text-xs sm:text-sm">
-                <strong className="text-[#111215] font-bold">{lastSavedCandidate.name}</strong> added to the hiring database!
-                {lastSavedCandidate.email && (
-                  <span className="text-[#575A51] ml-1.5 text-xs">({lastSavedCandidate.email})</span>
-                )}
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-800 space-y-3 animate-in fade-in shadow-xs">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                <div className="text-xs sm:text-sm">
+                  <strong className="text-[#111215] font-bold">{lastSavedCandidate.name}</strong> saved — pending candidate consent signature.
+                  {lastSavedCandidate.email && (
+                    <span className="text-[#575A51] ml-1.5 text-xs">({lastSavedCandidate.email})</span>
+                  )}
+                  {lastSavedCandidate.enrollmentNumber && (
+                    <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-[#111215] text-[#D4F82C] px-2.5 py-0.5 text-[11px] font-mono font-bold">
+                      ID: {lastSavedCandidate.enrollmentNumber}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <Link
+                  to="/recruiter/resume-dump"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline underline-offset-4"
+                >
+                  <span>Open in Resume Dump</span>
+                  <ArrowRight className="w-3 h-3" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setLastSavedCandidate(null)}
+                  className="text-emerald-600 hover:text-emerald-800 p-1 rounded-full hover:bg-emerald-100 transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <Link
-                to="/recruiter/resume-dump"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline underline-offset-4"
-              >
-                <span>Open in Resume Dump</span>
-                <ArrowRight className="w-3 h-3" />
-              </Link>
-              <button
-                type="button"
-                onClick={() => setLastSavedCandidate(null)}
-                className="text-emerald-600 hover:text-emerald-800 p-1 rounded-full hover:bg-emerald-100 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            {lastSavedCandidate.signatureLink && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
+                    Unique Candidate Signature Link (Required before Login)
+                  </p>
+                  <p className="text-xs font-mono text-[#111215] truncate mt-0.5">
+                    {lastSavedCandidate.signatureLink}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(lastSavedCandidate.signatureLink || '');
+                      setCopiedSignatureLink(true);
+                      setTimeout(() => setCopiedSignatureLink(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#111215] text-white px-3 py-1.5 text-xs font-bold hover:bg-[#202227] transition-colors cursor-pointer"
+                  >
+                    {copiedSignatureLink ? <Check className="w-3.5 h-3.5 text-[#D4F82C]" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedSignatureLink ? 'Copied!' : 'Copy Signature Link'}</span>
+                  </button>
+                  <a
+                    href={lastSavedCandidate.signatureLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] px-3 py-1.5 text-xs font-bold hover:bg-[#E4E7DC]/60 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open</span>
+                  </a>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -667,17 +783,17 @@ export const AddCandidate: React.FC = () => {
         {/* TAB 1: Smart Resume Upload & Parsing                                */}
         {/* ─────────────────────────────────────────────────────────────────── */}
         {activeTab === 'upload' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Upload Zone */}
-            <div className="lg:col-span-5 space-y-4">
-              <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 sm:p-6 shadow-xs">
+            <div className="lg:col-span-5 min-w-0 space-y-4">
+              <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 sm:p-6 shadow-xs overflow-hidden">
                 <div className="flex items-center justify-between mb-3">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F8F9F5] border border-[#E4E7DC] px-2.5 py-0.5 text-[11px] font-semibold text-[#575A51]">
                     Single Document
                   </span>
                   <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-xs border border-emerald-200 bg-emerald-50 text-emerald-700">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                    AI Ready
+                    Local Parser
                   </span>
                 </div>
 
@@ -685,7 +801,7 @@ export const AddCandidate: React.FC = () => {
                   Upload Resume Document
                 </h2>
                 <p className="text-xs text-[#575A51] mt-1 mb-4 leading-relaxed">
-                  Supports PDF, DOCX, DOC, or TXT. AI will automatically extract details and upload to secure Cloudinary storage.
+                  Supports PDF, DOCX, DOC, or TXT. Details are extracted locally (no AI API) and uploaded to secure Cloudinary storage.
                 </p>
 
                 {/* Drop Area */}
@@ -742,25 +858,62 @@ export const AddCandidate: React.FC = () => {
                   )}
                 </div>
 
-                {/* Optional Recruiter Notes */}
+                {/* Optional Recruiter Notes with Quick-Field Autocomplete */}
                 <div className="mt-4">
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
-                    Optional Recruiter Notes / Initial Comments
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={additionalNotes}
-                    onChange={(e) => setAdditionalNotes(e.target.value)}
-                    placeholder="E.g., Referred by John, immediate joiner, target salary 12 LPA..."
-                    className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] p-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none transition-colors"
+                  <QuickFieldNotesHelper
+                    label="Optional Recruiter Notes / Initial Comments"
+                    notesValue={additionalNotes}
+                    onNotesChange={setAdditionalNotes}
+                    onApplyField={(key, val) => {
+                      setParsedCandidate((prev) => {
+                        const base: ParsedResumeProfile = prev || {
+                          name: '',
+                          email: '',
+                          phone: '',
+                          location: '',
+                          currentTitle: '',
+                          summary: '',
+                          totalExperienceYears: 0,
+                          skills: [],
+                          experience: [],
+                          education: [],
+                          certifications: [],
+                          languages: [],
+                          keywords: [],
+                          linkedinUrl: '',
+                          portfolioUrl: '',
+                          parsingMethod: 'deterministic',
+                          parserVersion: 1,
+                        };
+                        if (key === 'skills') {
+                          const newSkills = val.split(',').map((s) => s.trim()).filter(Boolean);
+                          return { ...base, skills: Array.from(new Set([...(base.skills || []), ...newSkills])) };
+                        }
+                        if (key === 'totalExperienceYears') {
+                          return { ...base, totalExperienceYears: parseFloat(val) || 0 };
+                        }
+                        if (key === 'highestEducation') {
+                          return {
+                            ...base,
+                            highestEducation: val,
+                            education: [{ degree: val, institution: base.education?.[0]?.institution || '', year: base.education?.[0]?.year || '' }],
+                          };
+                        }
+                        if (key === 'dob') {
+                          return { ...base, dob: val, dateOfBirth: val };
+                        }
+                        return { ...base, [key]: val };
+                      });
+                    }}
+                    placeholder="E.g., Referred by John, immediate joiner, or use Quick Fill above..."
                   />
                 </div>
               </div>
             </div>
 
             {/* Extracted Profile Review Panel */}
-            <div className="lg:col-span-7">
-              <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 sm:p-6 shadow-xs h-full flex flex-col justify-between">
+            <div className="lg:col-span-7 min-w-0">
+              <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 sm:p-6 shadow-xs h-full flex flex-col justify-between overflow-hidden">
                 <div>
                   <div className="flex items-center justify-between pb-3.5 mb-4 border-b border-[#E4E7DC]">
                     <div className="flex items-center gap-2">
@@ -960,6 +1113,149 @@ export const AddCandidate: React.FC = () => {
                         />
                       </div>
 
+                      {/* SRK Enrollment Form Extra Fields (Resume Upload) */}
+                      <div className="p-3.5 rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5]/60 space-y-3 overflow-hidden">
+                        <p className="text-[10px] uppercase font-bold tracking-wider text-[#575A51]">
+                          SRK Enrollment Form Details
+                        </p>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 [&>div]:min-w-0">
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">WhatsApp No.</label>
+                            <input
+                              type="tel"
+                              placeholder="WhatsApp number"
+                              value={parsedCandidate.whatsappNo || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, whatsappNo: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Date of Birth</label>
+                            <input
+                              type="date"
+                              value={parsedCandidate.dob || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, dob: e.target.value, dateOfBirth: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Marital Status</label>
+                            <select
+                              value={parsedCandidate.maritalStatus || 'Unmarried'}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, maritalStatus: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            >
+                              <option value="Unmarried">Unmarried</option>
+                              <option value="Married">Married</option>
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2 lg:col-span-3">
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Residential Address</label>
+                            <input
+                              type="text"
+                              placeholder="Full residential address"
+                              value={parsedCandidate.residentialAddress || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, residentialAddress: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Current Company</label>
+                            <input
+                              type="text"
+                              placeholder="Current employer"
+                              value={parsedCandidate.currentCompanyName || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, currentCompanyName: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Other Courses</label>
+                            <input
+                              type="text"
+                              placeholder="Additional courses / certifications"
+                              value={parsedCandidate.otherCourses || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, otherCourses: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference Given By</label>
+                            <input
+                              type="text"
+                              placeholder="Referred by"
+                              value={parsedCandidate.referenceGivenBy || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, referenceGivenBy: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Registration Amount (₹)</label>
+                            <input
+                              type="text"
+                              placeholder="E.g. 500"
+                              value={parsedCandidate.registrationAmount || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, registrationAmount: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Mode of Payment</label>
+                            <select
+                              value={parsedCandidate.paymentMode || 'Cash'}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, paymentMode: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            >
+                              <option value="Cash">Cash</option>
+                              <option value="UPI / GPay / PhonePe">UPI / GPay / PhonePe</option>
+                              <option value="Bank Transfer / NEFT">Bank Transfer / NEFT</option>
+                              <option value="Card">Card</option>
+                              <option value="Free / Waived">Free / Waived</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 1 Name</label>
+                            <input
+                              type="text"
+                              placeholder="Reference 1 name"
+                              value={parsedCandidate.reference1Name || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference1Name: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 1 Mobile</label>
+                            <input
+                              type="tel"
+                              placeholder="Reference 1 phone"
+                              value={parsedCandidate.reference1Mobile || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference1Mobile: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 2 Name</label>
+                            <input
+                              type="text"
+                              placeholder="Reference 2 name"
+                              value={parsedCandidate.reference2Name || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference2Name: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 2 Mobile</label>
+                            <input
+                              type="tel"
+                              placeholder="Reference 2 phone"
+                              value={parsedCandidate.reference2Mobile || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference2Mobile: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
                       {selectedFile && (
                         <div className="p-3 rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5] flex items-center justify-between">
                           <span className="text-xs text-[#575A51] flex items-center gap-1.5">
@@ -1101,6 +1397,132 @@ export const AddCandidate: React.FC = () => {
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    WhatsApp No.
+                  </label>
+                  <input
+                    type="tel"
+                    placeholder="+91 9876543210"
+                    value={manualForm.whatsappNo}
+                    onChange={(e) => setManualForm({ ...manualForm, whatsappNo: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Date of Birth
+                  </label>
+                  <input
+                    type="date"
+                    value={manualForm.dob}
+                    onChange={(e) => setManualForm({ ...manualForm, dob: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Marital Status
+                  </label>
+                  <select
+                    value={manualForm.maritalStatus}
+                    onChange={(e) => setManualForm({ ...manualForm, maritalStatus: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white cursor-pointer font-medium"
+                  >
+                    <option value="Unmarried">Unmarried</option>
+                    <option value="Married">Married</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Candidate Photo (Optional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={manualPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          setManualPhotoFile(f);
+                          setManualPhotoPreview(URL.createObjectURL(f));
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => manualPhotoInputRef.current?.click()}
+                      className="h-9 px-3 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-white text-xs font-semibold text-[#111215] cursor-pointer"
+                    >
+                      {manualPhotoFile ? 'Change Photo' : 'Upload Photo'}
+                    </button>
+                    {manualPhotoPreview && (
+                      <img src={manualPhotoPreview} alt="Preview" className="h-9 w-9 rounded-lg object-cover border border-[#E4E7DC]" />
+                    )}
+                  </div>
+                </div>
+                <div className="sm:col-span-2 lg:col-span-4">
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Residential Address
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Full residential address"
+                    value={manualForm.residentialAddress}
+                    onChange={(e) => setManualForm({ ...manualForm, residentialAddress: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Reference 1 Name
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Reference name"
+                    value={manualForm.reference1Name}
+                    onChange={(e) => setManualForm({ ...manualForm, reference1Name: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Reference 1 Mobile No.
+                  </label>
+                  <input
+                    type="tel"
+                    placeholder="Reference mobile"
+                    value={manualForm.reference1Mobile}
+                    onChange={(e) => setManualForm({ ...manualForm, reference1Mobile: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Reference 2 Name
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Reference name"
+                    value={manualForm.reference2Name}
+                    onChange={(e) => setManualForm({ ...manualForm, reference2Name: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Reference 2 Mobile No.
+                  </label>
+                  <input
+                    type="tel"
+                    placeholder="Reference mobile"
+                    value={manualForm.reference2Mobile}
+                    onChange={(e) => setManualForm({ ...manualForm, reference2Mobile: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1109,16 +1531,40 @@ export const AddCandidate: React.FC = () => {
               <p className="text-[11px] uppercase text-[#73766C] font-bold tracking-wider">
                 2. Professional Role, Department & Location (Key Matching Criteria)
               </p>
-              <div className="grid grid-cols-1 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
                 <div>
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                    Current Designation / Role
+                    Current Company
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="E.g., Tata Motors / ABC Pvt Ltd"
+                    value={manualForm.currentCompanyName}
+                    onChange={(e) => setManualForm({ ...manualForm, currentCompanyName: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Job Profile / Current Designation
                   </label>
                   <input
                     type="text"
                     placeholder="E.g., Senior Frontend Engineer"
                     value={manualForm.currentTitle}
                     onChange={(e) => setManualForm({ ...manualForm, currentTitle: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    Other Courses
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="E.g., MS-CIT, Tally, AutoCAD"
+                    value={manualForm.otherCourses}
+                    onChange={(e) => setManualForm({ ...manualForm, otherCourses: e.target.value })}
                     className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
                   />
                 </div>
@@ -1326,37 +1772,68 @@ export const AddCandidate: React.FC = () => {
                 </div>
               </div>
 
-              {/* Notes */}
-              <div>
-                <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
-                  Preferred AI Screening Language
-                </label>
-                <select
-                  value={manualForm.preferredScreeningLanguage}
-                  onChange={(e) =>
-                    setManualForm({
-                      ...manualForm,
-                      preferredScreeningLanguage: e.target.value as 'English' | 'Hindi' | 'Marathi',
-                    })
-                  }
-                  className="h-9 w-full sm:w-64 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white cursor-pointer"
-                >
-                  <option value="English">English</option>
-                  <option value="Hindi">Hindi</option>
-                  <option value="Marathi">Marathi</option>
-                </select>
+              {/* Reference Given By & Registration Payment */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
+                    Reference Given By
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Name of person / source who referred"
+                    value={manualForm.referenceGivenBy}
+                    onChange={(e) => setManualForm({ ...manualForm, referenceGivenBy: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
+                    Amount for Registration (₹)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="E.g. 500"
+                    value={manualForm.registrationAmount}
+                    onChange={(e) => setManualForm({ ...manualForm, registrationAmount: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
+                    Mode of Payment
+                  </label>
+                  <select
+                    value={manualForm.paymentMode}
+                    onChange={(e) => setManualForm({ ...manualForm, paymentMode: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white cursor-pointer font-medium"
+                  >
+                    <option value="Cash">Cash</option>
+                    <option value="UPI / GPay / PhonePe">UPI / GPay / PhonePe</option>
+                    <option value="Bank Transfer / NEFT">Bank Transfer / NEFT</option>
+                    <option value="Card">Card</option>
+                    <option value="Free / Waived">Free / Waived</option>
+                  </select>
+                </div>
               </div>
 
               <div>
-                <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
-                  Recruiter Remarks / Candidate Summary
-                </label>
-                <textarea
-                  rows={3}
-                  placeholder="Summary of background, interview feedback, or initial notes..."
-                  value={manualForm.notes}
-                  onChange={(e) => setManualForm({ ...manualForm, notes: e.target.value })}
-                  className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] p-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                <QuickFieldNotesHelper
+                  label="Recruiter Remarks / Candidate Summary"
+                  notesValue={manualForm.notes}
+                  onNotesChange={(val) => setManualForm((prev) => ({ ...prev, notes: val }))}
+                  onApplyField={(key, val) => {
+                    setManualForm((prev) => {
+                      if (key === 'highestEducation') return { ...prev, educationDegree: val };
+                      if (key === 'skills') {
+                        return { ...prev, skills: prev.skills ? `${prev.skills}, ${val}` : val };
+                      }
+                      if (key in prev) {
+                        return { ...prev, [key]: val };
+                      }
+                      return prev;
+                    });
+                  }}
+                  placeholder="Summary of background, interview feedback, or use Quick Fill above..."
                 />
               </div>
             </div>

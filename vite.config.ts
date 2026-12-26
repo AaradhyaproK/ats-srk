@@ -53,6 +53,8 @@ function localServerlessPlugin(mode: string): Plugin {
           handlerModule = await import('./api/send-email.js');
         } else if (pathname === '/api/s3-manage') {
           handlerModule = await import('./api/s3-manage.js');
+        } else if (pathname === '/api/cloudinary-delete') {
+          handlerModule = await import('./api/cloudinary-delete.js');
         } else if (pathname === '/api/tts-polly') {
           handlerModule = await import('./api/tts-polly.js');
         } else if (pathname === '/api/livekit-token') {

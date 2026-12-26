@@ -25,6 +25,7 @@ import {
 import { useCompanyRateLimits } from '../hooks/useRecruiterRateLimits';
 import { getRateLimitReachedMessage, isRateLimitReached, RateLimitResource } from '../services/rateLimitService';
 import { useMessageBox } from '../components/MessageBox';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { RecruiterTeamPanel } from '../components/RecruiterTeamPanel';
 import { StackedTileChart } from '../components/StackedTileChart';
 import { isJobStatusActive, fetchJobFetchedApiJobs } from '../services/jobResolutionService';
@@ -230,6 +231,7 @@ const RecruiterDashboard: React.FC = () => {
   const { user, userProfile } = useAuth();
   const { status: rateLimitStatus } = useCompanyRateLimits();
   const messageBox = useMessageBox();
+  const { isTrialActive } = useFreeTrial();
   const [jobDocs, setJobDocs] = useState<RecruiterJobRecord[]>([]);
   const [interviews, setInterviews] = useState<RecruiterInterviewRecord[]>([]);
   const [tests, setTests] = useState<RecruiterTestRecord[]>([]);
@@ -880,13 +882,17 @@ const RecruiterDashboard: React.FC = () => {
       icon: Video,
       resource: 'interviews' as RateLimitResource,
     },
-    {
-      label: 'Create Assessment',
-      description: 'Screening test setup.',
-      href: '/recruiter/tests/create?type=aptitude',
-      icon: ClipboardList,
-      resource: 'assessments' as RateLimitResource,
-    },
+    ...(isTrialActive
+      ? [
+          {
+            label: 'Create Assessment',
+            description: 'Screening test setup.',
+            href: '/recruiter/tests/create?type=aptitude',
+            icon: ClipboardList,
+            resource: 'assessments' as RateLimitResource,
+          },
+        ]
+      : []),
     {
       label: 'Manage Interviews',
       description: 'Workflows and reports.',
@@ -925,13 +931,15 @@ const RecruiterDashboard: React.FC = () => {
             <Plus size={14} className="text-[#D4F82C]" />
             <span>Create Job</span>
           </Link>
-          <Link
-            to="/recruiter/tests/create?type=aptitude"
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-4 py-2.5 text-xs font-semibold text-[#111215] shadow-xs transition-colors hover:bg-[#F8F9F5]"
-          >
-            <span>Create Assessment</span>
-            <ArrowUpRight size={14} className="text-[#73766C]" />
-          </Link>
+          {isTrialActive && (
+            <Link
+              to="/recruiter/tests/create?type=aptitude"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-4 py-2.5 text-xs font-semibold text-[#111215] shadow-xs transition-colors hover:bg-[#F8F9F5]"
+            >
+              <span>Create Assessment</span>
+              <ArrowUpRight size={14} className="text-[#73766C]" />
+            </Link>
+          )}
         </div>
       </section>
 
@@ -1004,7 +1012,8 @@ const RecruiterDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Card 4: Assessments */}
+        {/* Card 4: Assessments (Free Trial Only) */}
+        {isTrialActive && (
         <Link
           to="/recruiter/tests"
           className="group relative flex flex-col justify-between rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#111215]/30 hover:shadow-md"
@@ -1026,6 +1035,7 @@ const RecruiterDashboard: React.FC = () => {
             </span>
           </div>
         </Link>
+        )}
 
         {/* Card 5: Candidates */}
         <Link

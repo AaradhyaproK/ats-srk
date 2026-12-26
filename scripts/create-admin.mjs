@@ -27,7 +27,7 @@ if (!email || !password) {
 }
 
 async function createAdmin() {
-  console.log(`\n🚀 Setting up Admin account for ${email} in Firebase project ats-1-7d621...`);
+  console.log(`\n🚀 Setting up Admin account for ${email} in Firebase project srk-database-b8045...`);
 
   let user;
   try {
@@ -47,7 +47,7 @@ async function createAdmin() {
       }
     } else if (err.code === 'auth/operation-not-allowed') {
       console.error(`\n❌ Email/Password sign-in is not enabled in Firebase Console!`);
-      console.error(`👉 Go to: https://console.firebase.google.com/project/ats-1-7d621/authentication/providers`);
+      console.error(`👉 Go to: https://console.firebase.google.com/project/srk-database-b8045/authentication/providers`);
       console.error(`   Click "Email/Password" -> Toggle "Enable" -> Click "Save".\n`);
       process.exit(1);
     } else {

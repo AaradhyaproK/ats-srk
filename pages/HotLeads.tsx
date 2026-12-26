@@ -17,6 +17,7 @@ import {
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useMessageBox } from '../components/MessageBox';
+import { useFreeTrial } from '../hooks/useFreeTrial';
 import { useTheme } from '../context/ThemeContext';
 import {
   Search,
@@ -79,8 +80,6 @@ import {
   JobMatchResult,
   CandidateMatchProfile,
 } from '../services/jobMatchService';
-import { CandidateAiVoiceScreeningSection } from '../components/aiscreening/CandidateAiVoiceScreeningSection';
-import { AiScreeningTab } from '../components/aiscreening/AiScreeningTab';
 import { AiScreeningRecord } from '../types';
 
 export const ATS_PIPELINE_STAGES = [
@@ -152,6 +151,7 @@ export default function HotLeads() {
   const { user, userProfile } = useAuth();
   const { isDark } = useTheme();
   const messageBox = useMessageBox();
+  const { isTrialActive } = useFreeTrial();
 
   const [loading, setLoading] = useState(true);
   const [jobs, setJobs] = useState<any[]>([]);
@@ -178,9 +178,7 @@ export default function HotLeads() {
   // Candidate Details & Resume Modal
   const [selectedCandidateDetail, setSelectedCandidateDetail] = useState<HotLeadItem | null>(null);
   const [morphResumeCandidate, setMorphResumeCandidate] = useState<MorphedCandidateData | null>(null);
-  const [activeModalTab, setActiveModalTab] = useState<'resume' | 'profile' | 'ai_screening'>('resume');
-  const [selectedAiScreeningId, setSelectedAiScreeningId] = useState<string | undefined>(undefined);
-  const [leadAiScreenings, setLeadAiScreenings] = useState<AiScreeningRecord[]>([]);
+  const [activeModalTab, setActiveModalTab] = useState<'resume' | 'profile'>('resume');
   const [isLoadingCandidateProfile, setIsLoadingCandidateProfile] = useState(false);
   const [recruiterNotesInput, setRecruiterNotesInput] = useState<string>('');
   const [newStatusSelection, setNewStatusSelection] = useState<string>('Shortlisted');
@@ -812,8 +810,6 @@ export default function HotLeads() {
   const handleOpenCandidateModal = async (lead: HotLeadItem) => {
     setSelectedCandidateDetail(lead);
     setActiveModalTab('resume');
-    setSelectedAiScreeningId(undefined);
-    setLeadAiScreenings([]);
     setNewStatusSelection(lead.status || 'Shortlisted');
     setRecruiterNotesInput(lead.recruiterNotes || '');
     const defaultRecruiter = userProfile?.name || userProfile?.fullname || (user as any)?.displayName || '';
@@ -1368,6 +1364,7 @@ export default function HotLeads() {
         const queryLower = searchTerm.toLowerCase();
         const cleanNum = queryLower.replace(/^[#\s]+/, '').trim();
         const matchesName = lead.candidateName.toLowerCase().includes(queryLower);
+        const matchesEnrollment = String((lead as any).enrollmentNumber || '').toLowerCase().includes(queryLower);
         const matchesEmail = lead.candidateEmail.toLowerCase().includes(queryLower);
         const matchesPhone = lead.candidatePhone.toLowerCase().includes(queryLower);
         const matchesJob = lead.jobTitle.toLowerCase().includes(queryLower);
@@ -1380,7 +1377,7 @@ export default function HotLeads() {
             (lead.accessCode && lead.accessCode.toLowerCase().includes(cleanNum))
           )
         );
-        if (!matchesName && !matchesEmail && !matchesPhone && !matchesJob && !matchesJobNo) return false;
+        if (!matchesName && !matchesEnrollment && !matchesEmail && !matchesPhone && !matchesJob && !matchesJobNo) return false;
       }
 
       return true;
@@ -2306,9 +2303,11 @@ export default function HotLeads() {
                     <th className="whitespace-nowrap px-4 py-3 uppercase text-[11px] tracking-wider font-bold text-[#73766C]">
                       Applied Role
                     </th>
+                    {isTrialActive && (
                     <th className="whitespace-nowrap px-4 py-3 uppercase text-[11px] tracking-wider font-bold text-[#73766C]">
                       AI Match Score
                     </th>
+                    )}
                     <th className="whitespace-nowrap px-4 py-3 uppercase text-[11px] tracking-wider font-bold text-[#73766C]">
                       Application Details
                     </th>
@@ -2436,7 +2435,8 @@ export default function HotLeads() {
                           </div>
                         </td>
 
-                        {/* AI Match Score Column (Dynamic Unbiased Engine) */}
+                        {/* AI Match Score Column (Free Trial Only) */}
+                        {isTrialActive && (
                         <td className="px-4 py-3.5">
                           {(() => {
                             const match = getLeadMatchResult(lead);
@@ -2510,6 +2510,7 @@ export default function HotLeads() {
                             );
                           })()}
                         </td>
+                        )}
 
                         {/* Application Details */}
                         <td className="px-4 py-3.5">
@@ -2978,23 +2979,6 @@ export default function HotLeads() {
                   <User size={14} />
                   <span>ATS Profile & Details</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModalTab('ai_screening')}
-                  className={`py-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    activeModalTab === 'ai_screening'
-                      ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white'
-                  }`}
-                >
-                  <Phone size={14} />
-                  <span>AI Screening</span>
-                  {leadAiScreenings.length > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                      {leadAiScreenings.length}
-                    </span>
-                  )}
-                </button>
               </div>
 
               <div className="flex items-center gap-2">
@@ -3120,42 +3104,9 @@ export default function HotLeads() {
                     </div>
                   )}
                 </div>
-              ) : activeModalTab === 'ai_screening' ? (
-                <AiScreeningTab
-                  candidateId={selectedCandidateDetail.candidateId || selectedCandidateDetail.id}
-                  candidateEmail={selectedCandidateDetail.candidateEmail}
-                  jobId={selectedCandidateDetail.jobId}
-                  initialScreeningId={selectedAiScreeningId}
-                  initialScreenings={leadAiScreenings}
-                />
               ) : (
                 /* Profile Tab */
                 <div className="space-y-5">
-                  <CandidateAiVoiceScreeningSection
-                    candidate={{
-                      id: selectedCandidateDetail.candidateId || selectedCandidateDetail.id,
-                      name: selectedCandidateDetail.candidateName,
-                      email: selectedCandidateDetail.candidateEmail,
-                      phone: selectedCandidateDetail.candidatePhone,
-                      experienceYears: selectedCandidateDetail.candidateDetails?.experience ?? null,
-                      currentRole: selectedCandidateDetail.jobTitle,
-                      skills: selectedCandidateDetail.candidateDetails?.skills || [],
-                      resumeText: selectedCandidateDetail.candidateDetails?.extractedText || '',
-                      summary: selectedCandidateDetail.candidateDetails?.summary || '',
-                      aiCallConsentStatus: (selectedCandidateDetail as any).aiCallConsentStatus,
-                      preferredScreeningLanguage: (selectedCandidateDetail as any).preferredScreeningLanguage,
-                    }}
-                    job={{
-                      id: selectedCandidateDetail.jobId,
-                      title: selectedCandidateDetail.jobTitle,
-                      companyName: selectedCandidateDetail.companyName,
-                    }}
-                    onScreeningsUpdated={setLeadAiScreenings}
-                    onOpenResultsTab={(screeningId) => {
-                      setSelectedAiScreeningId(screeningId);
-                      setActiveModalTab('ai_screening');
-                    }}
-                  />
                   {/* AI Match Overview Card */}
                   {(() => {
                     const match = getLeadMatchResult(selectedCandidateDetail);
