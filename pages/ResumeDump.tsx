@@ -1254,9 +1254,9 @@ const ResumeDump: React.FC = () => {
     });
   }, [jobs, jobSearchQuery]);
 
-  // Compute Match Score for each candidate against activeSelectedJob using exact calculateJobMatchScore
+  // Compute Match Score for each candidate against activeSelectedJob using exact calculateJobMatchScore (Free Trial Only)
   const candidatesWithScores = useMemo(() => {
-    if (!activeSelectedJob) {
+    if (!isTrialActive || !activeSelectedJob) {
       return candidates.map(c => ({ ...c, matchScore: undefined, matchResult: undefined }));
     }
 
@@ -1529,7 +1529,7 @@ const ResumeDump: React.FC = () => {
     // When a Job Role is selected: Match Gender, Experience (Exp), Functional Departments / Domain (2), City & Keywords
     // No need for exact education match; evaluates gender, exp, functional domain/department, and city keywords
     // When a Job Role is selected: Match Qualification, Gender, Experience (Exp), Functional Departments / Domain (2), City & Keywords
-    if (selectedJobId !== 'all') {
+    if (isTrialActive && selectedJobId !== 'all') {
       result = result.filter(candidate => {
         const mr = (candidate as any).matchResult as JobMatchResult | undefined;
         if (!mr) return false;
@@ -2197,7 +2197,8 @@ const ResumeDump: React.FC = () => {
       <section className="border-b border-[#E4E7DC] bg-white px-4 py-3.5 sm:px-6 lg:px-8 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-            {/* Searchable Job Role Selector */}
+            {/* Searchable Job Role Selector (Free Trial Only) */}
+            {isTrialActive && (
             <div className="relative shrink-0">
               <button
                 type="button"
@@ -2332,6 +2333,7 @@ const ResumeDump: React.FC = () => {
                 </div>
               )}
             </div>
+            )}
 
             {/* Status Filter Segregated Toggles */}
             <div className="flex items-center gap-1 bg-[#F8F9F5] border border-[#E4E7DC] rounded-full p-1 text-xs">

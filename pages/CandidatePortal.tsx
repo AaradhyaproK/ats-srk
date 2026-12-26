@@ -2004,13 +2004,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
     const results = allJobs.map(job => calculateJobMatchScore(job, candidateProfile));
 
-    // STRICT ELIGIBILITY: Filter out any job where candidate criteria is unmet (education qualification mismatch, experience mismatch, gender mismatch, etc.)
+    // After 1-month free trial ends: show ALL active jobs without personalized recommendation filtering/ranking
+    if (!isTrialActive) {
+      return results;
+    }
+
+    // STRICT ELIGIBILITY (Free Trial): Filter out any job where candidate criteria is unmet
     const eligibleResults = results.filter(r => r.eduMatch.isMatch && r.expMatch.isMatch && r.genderMatch.isMatch && r.overallScore > 0);
 
     // Sort by match score descending
     eligibleResults.sort((a, b) => b.overallScore - a.overallScore);
     return eligibleResults;
-  }, [candidate, allJobs, editForm]);
+  }, [candidate, allJobs, editForm, isTrialActive]);
 
   // Auto-open target job modal if ?job= or ?jobId= is in URL query parameters (only on initial authorized load)
   useEffect(() => {
@@ -2166,7 +2171,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
   const filteredMatches = useMemo(() => {
     let list = [...matchedJobs];
 
-    if (matchFilter === 'HighMatch') {
+    if (isTrialActive && matchFilter === 'HighMatch') {
       const high = list.filter(r => r.overallScore >= 60);
       list = high.length > 0 ? high : list;
     } else if (matchFilter === 'LocalCity') {
@@ -2181,7 +2186,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       }
     }
 
-    if (minScoreFilter > 0) {
+    if (isTrialActive && minScoreFilter > 0) {
       list = list.filter(m => m.overallScore >= minScoreFilter);
     }
 
@@ -2197,14 +2202,14 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       });
     }
 
-    // Sort: NOT APPLIED jobs first, then by match score descending
+    // Sort: NOT APPLIED jobs first, then by match score descending during trial
     list.sort((a, b) => {
       const aApplied = isJobApplied(a.job);
       const bApplied = isJobApplied(b.job);
       if (aApplied !== bApplied) {
         return aApplied ? 1 : -1; // unapplied (false) comes first
       }
-      return b.overallScore - a.overallScore;
+      return isTrialActive ? (b.overallScore - a.overallScore) : 0;
     });
 
     return list;
