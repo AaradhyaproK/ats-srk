@@ -336,13 +336,10 @@ export default function KanbanPipeline() {
       currentJobsList = Array.from(mergedMap.values());
       setJobs(currentJobsList);
 
-      // Auto-select first job if none selected
+      // Keep current selection if still valid; do not auto-select a job on initial load
       setSelectedJobId((prev) => {
-        if (!prev || prev === 'all') {
-          return currentJobsList[0]?.id || '';
-        }
-        if (!mergedMap.has(prev)) {
-          return currentJobsList[0]?.id || '';
+        if (!prev || prev === 'all' || !mergedMap.has(prev)) {
+          return '';
         }
         return prev;
       });
@@ -1458,6 +1455,31 @@ export default function KanbanPipeline() {
           <div className="flex flex-col items-center justify-center min-h-[400px] text-center">
             <div className="size-10 border-2 border-[#111215] border-t-transparent rounded-full animate-spin mb-3" />
             <p className="text-xs text-[#575A51]">Loading pipeline candidates & sync state...</p>
+          </div>
+        ) : !selectedJobId ? (
+          <div className="flex flex-col items-center justify-center min-h-[380px] rounded-3xl border border-[#E4E7DC] bg-white p-8 text-center shadow-xs">
+            <div className="size-12 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] flex items-center justify-center mx-auto mb-3 text-[#111215]">
+              <Briefcase className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-bold text-[#111215]">Select a job to view pipeline</h3>
+            <p className="mt-1 text-xs text-[#575A51] max-w-md mx-auto">
+              Choose a job role from the selector above or click one below to load its Kanban pipeline.
+            </p>
+            {jobs.length > 0 && (
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-2xl mx-auto">
+                {jobs.slice(0, 12).map((j) => (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() => setSelectedJobId(j.id)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-[#111215] hover:text-white hover:border-[#111215] text-xs font-semibold text-[#111215] transition-all cursor-pointer"
+                  >
+                    <Briefcase className="size-3" />
+                    <span>{j.title || 'Untitled Role'}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="w-full">

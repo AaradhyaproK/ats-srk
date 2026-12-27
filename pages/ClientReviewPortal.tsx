@@ -714,34 +714,6 @@ export default function ClientReviewPortal() {
                 )}
               </div>
             </div>
-
-            {/* Quick Summary Bento Metrics */}
-            <div className="grid grid-cols-3 gap-1.5 sm:gap-3 bg-[#F8F9F5] dark:bg-[#101114] p-3 sm:p-5 rounded-2xl sm:rounded-3xl border border-[#E4E7DC] dark:border-white/10 shrink-0">
-              <div className="text-center px-1.5 sm:px-3 py-1">
-                <div className="text-xl sm:text-3xl font-extrabold text-[#111215] dark:text-[#F8F9F5] font-mono">
-                  {totalCount}
-                </div>
-                <div className="text-[9px] sm:text-[10px] font-bold text-[#73766C] dark:text-neutral-400 uppercase tracking-wider mt-0.5">
-                  Candidates
-                </div>
-              </div>
-              <div className="text-center px-1.5 sm:px-3 py-1 border-x border-[#E4E7DC] dark:border-white/10">
-                <div className="text-xl sm:text-3xl font-extrabold text-[#111215] dark:text-[#D4F82C] font-mono">
-                  {avgMatchScore}%
-                </div>
-                <div className="text-[9px] sm:text-[10px] font-bold text-[#8FB305] dark:text-[#D4F82C] uppercase tracking-wider mt-0.5">
-                  Avg Match
-                </div>
-              </div>
-              <div className="text-center px-1.5 sm:px-3 py-1">
-                <div className="text-xl sm:text-3xl font-extrabold text-[#111215] dark:text-[#F8F9F5] font-mono">
-                  {topTierCount}
-                </div>
-                <div className="text-[9px] sm:text-[10px] font-bold text-[#73766C] dark:text-neutral-400 uppercase tracking-wider mt-0.5">
-                  Top Fit (85%+)
-                </div>
-              </div>
-            </div>
           </div>
         </div>
 

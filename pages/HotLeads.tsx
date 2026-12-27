@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   collection,
   query,
@@ -150,6 +150,7 @@ export interface HotLeadItem {
 }
 
 export default function HotLeads() {
+  const { interviewId: routeInterviewId } = useParams<{ interviewId?: string }>();
   const { user, userProfile } = useAuth();
   const { isDark } = useTheme();
   const messageBox = useMessageBox();
@@ -159,7 +160,11 @@ export default function HotLeads() {
   const [jobs, setJobs] = useState<any[]>([]);
   const [leads, setLeads] = useState<HotLeadItem[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedJobId, setSelectedJobId] = useState<string>('all');
+  const [selectedJobId, setSelectedJobId] = useState<string>(routeInterviewId || '');
+
+  useEffect(() => {
+    setSelectedJobId(routeInterviewId || '');
+  }, [routeInterviewId]);
   const [activeTab, setActiveTab] = useState<'all' | 'under_review' | 'shortlisted' | 'scheduled' | 'hired' | 'rejected'>('all');
   const [stageFilter, setStageFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'external' | 'database'>('all');
@@ -499,6 +504,13 @@ export default function HotLeads() {
         const uniqueKey = `${email}_${jobId}`;
         const deadline = job?.deadline || job?.deadlineDate || '';
         const appStatus = app.status || 'Under Review';
+
+        const existingLead = leadsMap.get(uniqueKey);
+        if (existingLead) {
+          const existingTs = existingLead.statusUpdatedAt ? new Date(existingLead.statusUpdatedAt).getTime() : 0;
+          const incomingTs = app.statusUpdatedAt ? new Date(app.statusUpdatedAt).getTime() : 0;
+          if (incomingTs <= existingTs) return;
+        }
 
         leadsMap.set(uniqueKey, {
           id: uniqueKey,
@@ -968,8 +980,15 @@ export default function HotLeads() {
       }
     }
 
+    const resolvedEnrollment =
+      (lead as any).enrollmentNumber ||
+      (details as any).enrollmentNumber ||
+      candidateProfilesMap.get(lead.candidateEmail?.toLowerCase() || '')?.enrollmentNumber ||
+      '';
+
     const morphedData: MorphedCandidateData = {
       id: lead.id,
+      enrollmentNumber: resolvedEnrollment,
       name: lead.candidateName,
       email: lead.candidateEmail,
       phone: lead.candidatePhone,
@@ -1093,27 +1112,39 @@ export default function HotLeads() {
         updateData.recruiterNotes = options.recruiterNotes;
       }
 
-      // 1. Update in candidateApplications collection
+      // 1. Update in candidateApplications & jobApplications collections (strictly scoped to this candidate email + jobId)
+      const cleanLeadEmail = (lead.candidateEmail || '').toLowerCase().trim();
       if (lead.applicationDocId) {
-        await updateDoc(doc(db, 'candidateApplications', lead.applicationDocId), updateData).catch(() => {});
-      } else {
-        const snap = await getDocs(
-          query(
-            collection(db, 'candidateApplications'),
-            where('candidateEmail', '==', lead.candidateEmail)
-          )
-        ).catch(() => null);
-        if (snap && !snap.empty) {
-          const matchDoc = snap.docs.find(d => {
-            const data = d.data();
-            return data.jobId === lead.jobId || data.interviewId === lead.jobId;
-          }) || snap.docs[0];
-          await updateDoc(doc(db, 'candidateApplications', matchDoc.id), updateData).catch(() => {});
+        await Promise.all([
+          updateDoc(doc(db, 'candidateApplications', lead.applicationDocId), updateData).catch(() => {}),
+          updateDoc(doc(db, 'jobApplications', lead.applicationDocId), updateData).catch(() => {}),
+        ]);
+      }
+      if (cleanLeadEmail) {
+        const [candAppsSnap, jobAppsSnap] = await Promise.all([
+          getDocs(query(collection(db, 'candidateApplications'), where('candidateEmail', '==', cleanLeadEmail))).catch(() => null),
+          getDocs(query(collection(db, 'jobApplications'), where('candidateEmail', '==', cleanLeadEmail))).catch(() => null),
+        ]);
+        const updatePromises: Promise<any>[] = [];
+        candAppsSnap?.docs.forEach((d) => {
+          const data = d.data();
+          if (d.id !== lead.applicationDocId && (data.jobId === lead.jobId || data.interviewId === lead.jobId)) {
+            updatePromises.push(updateDoc(doc(db, 'candidateApplications', d.id), updateData).catch(() => {}));
+          }
+        });
+        jobAppsSnap?.docs.forEach((d) => {
+          const data = d.data();
+          if (d.id !== lead.applicationDocId && (data.jobId === lead.jobId || data.interviewId === lead.jobId)) {
+            updatePromises.push(updateDoc(doc(db, 'jobApplications', d.id), updateData).catch(() => {}));
+          }
+        });
+        if (updatePromises.length > 0) {
+          await Promise.all(updatePromises);
         }
       }
 
-      // 2. Update candidateData in jobs & interviews collections
-      if (lead.jobId) {
+      // 2. Update candidateData in jobs & interviews collections (strictly for this candidate email)
+      if (lead.jobId && cleanLeadEmail) {
         const updateJobCandidateStatus = async (collName: string) => {
           try {
             const jDoc = await getDoc(doc(db, collName, lead.jobId));
@@ -1121,7 +1152,7 @@ export default function HotLeads() {
               const data = jDoc.data();
               const cData = data.candidateData || [];
               const updatedCData = cData.map((c: any) => {
-                if (c.email && c.email.toLowerCase() === lead.candidateEmail.toLowerCase()) {
+                if (c.email && c.email.toLowerCase().trim() === cleanLeadEmail) {
                   return { ...c, status: targetStatus, ...updateData };
                 }
                 return c;
@@ -1392,6 +1423,7 @@ export default function HotLeads() {
 
   // ── Filtered Leads ──-
   const filteredLeads = useMemo(() => {
+    if (!selectedJobId) return [];
     const list = leads.filter((lead) => {
       // Tab filter
       if (activeTab === 'under_review' && (lead.status && lead.status !== 'Under Review' && lead.status !== 'New')) return false;
@@ -1454,16 +1486,22 @@ export default function HotLeads() {
     return list;
   }, [leads, activeTab, stageFilter, selectedJobId, searchTerm, jobs, scoreSortOrder, getLeadMatchResult]);
 
-  // ── KPI Metrics ──
+  // ── KPI Metrics (Scoped to Selected Job) ──
+  const jobScopedLeads = useMemo(() => {
+    if (!selectedJobId) return [];
+    if (selectedJobId === 'all') return leads;
+    return leads.filter((l) => l.jobId === selectedJobId);
+  }, [leads, selectedJobId]);
+
   const stats = useMemo(() => {
-    const total = leads.length;
-    const underReview = leads.filter((l) => !l.status || l.status === 'Under Review' || l.status === 'New').length;
-    const shortlisted = leads.filter((l) => l.status === 'Shortlisted').length;
-    const scheduled = leads.filter((l) => l.status === 'Interview Scheduled' || l.status?.includes('Round')).length;
-    const hired = leads.filter((l) => l.status === 'Hired' || l.status === 'Offer Extended').length;
+    const total = jobScopedLeads.length;
+    const underReview = jobScopedLeads.filter((l) => !l.status || l.status === 'Under Review' || l.status === 'New').length;
+    const shortlisted = jobScopedLeads.filter((l) => l.status === 'Shortlisted').length;
+    const scheduled = jobScopedLeads.filter((l) => l.status === 'Interview Scheduled' || l.status?.includes('Round')).length;
+    const hired = jobScopedLeads.filter((l) => l.status === 'Hired' || l.status === 'Offer Extended').length;
 
     return { total, underReview, shortlisted, scheduled, hired };
-  }, [leads]);
+  }, [jobScopedLeads]);
 
   const shortlistedCountForJob = useMemo(() => {
     if (selectedJobId === 'all') return 0;
@@ -1491,9 +1529,10 @@ export default function HotLeads() {
   }, []);
 
   const selectedJobTitle = useMemo(() => {
+    if (!selectedJobId) return 'Select a Job...';
     if (selectedJobId === 'all') return 'All Jobs';
     const found = jobs.find((j) => j.id === selectedJobId);
-    if (!found) return 'All Jobs';
+    if (!found) return 'Select a Job...';
     const jobNum = found.jobNo || found.jobNumber || found.accessCode;
     const prefix = jobNum ? `#${jobNum} • ` : '';
     return `${prefix}${found.title || 'Untitled Role'}`;
@@ -1512,12 +1551,12 @@ export default function HotLeads() {
   };
 
   const hasActiveFilters = Boolean(
-    searchTerm.trim() || selectedJobId !== 'all' || stageFilter !== 'all' || activeTab !== 'all' || scoreSortOrder !== 'default'
+    searchTerm.trim() || (!routeInterviewId && selectedJobId) || stageFilter !== 'all' || activeTab !== 'all' || scoreSortOrder !== 'default'
   );
 
   const handleResetFilters = () => {
     setSearchTerm('');
-    setSelectedJobId('all');
+    setSelectedJobId(routeInterviewId || '');
     setStageFilter('all');
     setActiveTab('all');
     setScoreSortOrder('default');
@@ -1877,10 +1916,18 @@ export default function HotLeads() {
             </div>
             <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215] flex items-center gap-2.5 flex-wrap">
               <User className="w-6 h-6 text-[#111215]" />
-              <span>Candidate Responses & Applications</span>
+              <span>
+                {routeInterviewId && selectedJobTitle !== 'Select a Job...'
+                  ? `${selectedJobTitle} — Responses`
+                  : routeInterviewId
+                  ? 'Job Responses'
+                  : 'Candidate Responses & Applications'}
+              </span>
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-[#575A51] max-w-3xl">
-              Manage candidate applications, review resumes, progress ATS pipeline stages, and dispatch candidate email notifications.
+              {routeInterviewId
+                ? 'Manage candidate applications, review resumes, and progress ATS pipeline stages for this role.'
+                : 'Manage candidate applications, review resumes, progress ATS pipeline stages, and dispatch candidate email notifications.'}
             </p>
           </div>
 
@@ -1895,6 +1942,68 @@ export default function HotLeads() {
           </div>
         </div>
       </section>
+
+      {/* ── Unique Client Review Link for Selected Job (Free Trial Only, slim & trim right below top header) ── */}
+      {isTrialActive && selectedJobId && selectedJobId !== 'all' && activeJobShortlist && (
+        <div className="px-4 pt-3 sm:px-6 lg:px-8">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 px-3.5 py-2 sm:px-4 rounded-2xl border border-[#E4E7DC] bg-white shadow-2xs">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <div className="size-7 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] flex items-center justify-center shrink-0">
+                <Share2 size={13} />
+              </div>
+              <div className="flex items-center gap-2 min-w-0 flex-wrap flex-1">
+                <span className="text-[11px] font-bold text-[#111215] shrink-0">
+                  Client Review Link
+                </span>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F8F9F5] text-[#111215] border border-[#E4E7DC] shrink-0 inline-flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  {shortlistedCountForJob} Shortlisted
+                </span>
+                <span className="text-[11px] text-[#575A51] font-mono truncate bg-[#F8F9F5] border border-[#E4E7DC] px-2.5 py-0.5 rounded-full max-w-full sm:max-w-[340px] select-all">
+                  {activeJobShortlist.shortlistUrl}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(activeJobShortlist.shortlistUrl);
+                  setLinkCopied(true);
+                  setTimeout(() => setLinkCopied(false), 2500);
+                }}
+                className="inline-flex h-7 items-center gap-1 px-2.5 rounded-full border border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5] text-[11px] font-semibold transition-all cursor-pointer"
+              >
+                {linkCopied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} className="text-[#575A51]" />}
+                <span>{linkCopied ? 'Copied!' : 'Copy Link'}</span>
+              </button>
+
+              <a
+                href={activeJobShortlist.shortlistUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1 px-2.5 rounded-full border border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5] text-[11px] font-semibold transition-all cursor-pointer"
+              >
+                <ExternalLink size={12} className="text-[#575A51]" />
+                <span>Open Portal</span>
+              </a>
+
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `Hi! Here is the live candidate review link for ${activeJobShortlist.jobTitle}: ${activeJobShortlist.shortlistUrl}`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-7 items-center gap-1 px-2.5 rounded-full bg-[#111215] hover:bg-[#202227] !text-white text-[11px] font-semibold transition-all"
+              >
+                <MessageCircle size={12} className="text-[#D4F82C]" />
+                <span>WhatsApp</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── 2. KPI Metrics Bento Grid ── */}
       <section className="px-4 pt-5 sm:px-6 lg:px-8">
@@ -1955,13 +2064,14 @@ export default function HotLeads() {
 
       {/* ── 3. Controls & Filter Section ── */}
       <section className="px-4 pt-5 sm:px-6 lg:px-8">
-        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-3.5 sm:p-4 shadow-xs flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
-          
+        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
+          {/* Row 1: Status Pills + Search */}
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           {/* Segmented Filter Pills */}
           <div
             role="tablist"
             aria-label="Filter applications by status"
-            className="flex items-center gap-1 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] p-1 overflow-x-auto no-scrollbar scroll-smooth"
+            className="flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-[#E4E7DC] bg-[#F8F9F5] p-1"
           >
             <button
               type="button"
@@ -1970,7 +2080,7 @@ export default function HotLeads() {
               onClick={() => handleTabChange('all')}
               className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all focus-visible:outline-none ${
                 activeTab === 'all' && stageFilter === 'all'
-                  ? 'bg-[#111215] text-white shadow-xs'
+                  ? '!bg-[#111215] !text-white shadow-xs'
                   : 'text-[#575A51] hover:text-[#111215]'
               }`}
             >
@@ -1991,7 +2101,7 @@ export default function HotLeads() {
               onClick={() => handleTabChange('under_review')}
               className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all focus-visible:outline-none ${
                 activeTab === 'under_review'
-                  ? 'bg-[#111215] text-white shadow-xs'
+                  ? '!bg-[#111215] !text-white shadow-xs'
                   : 'text-[#575A51] hover:text-[#111215]'
               }`}
             >
@@ -2013,7 +2123,7 @@ export default function HotLeads() {
               onClick={() => handleTabChange('shortlisted')}
               className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all focus-visible:outline-none ${
                 activeTab === 'shortlisted'
-                  ? 'bg-[#111215] text-white shadow-xs'
+                  ? '!bg-[#111215] !text-white shadow-xs'
                   : 'text-[#575A51] hover:text-[#111215]'
               }`}
             >
@@ -2035,7 +2145,7 @@ export default function HotLeads() {
               onClick={() => handleTabChange('scheduled')}
               className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all focus-visible:outline-none ${
                 activeTab === 'scheduled'
-                  ? 'bg-[#111215] text-white shadow-xs'
+                  ? '!bg-[#111215] !text-white shadow-xs'
                   : 'text-[#575A51] hover:text-[#111215]'
               }`}
             >
@@ -2057,7 +2167,7 @@ export default function HotLeads() {
               onClick={() => handleTabChange('hired')}
               className={`inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all focus-visible:outline-none ${
                 activeTab === 'hired'
-                  ? 'bg-[#111215] text-white shadow-xs'
+                  ? '!bg-[#111215] !text-white shadow-xs'
                   : 'text-[#575A51] hover:text-[#111215]'
               }`}
             >
@@ -2073,10 +2183,8 @@ export default function HotLeads() {
             </button>
           </div>
 
-          {/* Inline Compact Filter Toolbar */}
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-            {/* Search Box */}
-            <div className="relative flex-1 sm:flex-initial sm:w-[190px] md:w-[220px] xl:w-[240px]">
+          {/* Search Box (Row 1 Right) */}
+            <div className="relative w-full lg:w-[260px] shrink-0">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-3.5 text-[#73766C] pointer-events-none" />
               <input
                 type="text"
@@ -2097,14 +2205,20 @@ export default function HotLeads() {
                 </button>
               )}
             </div>
+          </div>
 
-            {/* Searchable Job Filter Dropdown */}
+          {/* Row 2: Filter Dropdowns & Bulk Actions */}
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-[#E4E7DC]/70">
+            <div className="flex items-center gap-2 flex-wrap">
+
+            {/* Searchable Job Filter Dropdown (hidden when viewing a specific job's Responses route) */}
+            {!routeInterviewId && (
             <div className="relative shrink-0" ref={jobDropdownRef}>
               <button
                 type="button"
                 onClick={() => setIsJobDropdownOpen(!isJobDropdownOpen)}
                 className={`h-9 rounded-full border px-3 text-xs outline-none transition-all flex items-center justify-between gap-1.5 max-w-[165px] sm:max-w-[200px] xl:max-w-[220px] cursor-pointer shadow-xs ${
-                  selectedJobId !== 'all'
+                  selectedJobId
                     ? 'border-[#111215] bg-[#111215] text-white font-semibold'
                     : 'border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5]'
                 }`}
@@ -2112,10 +2226,10 @@ export default function HotLeads() {
                 aria-label="Filter by job role"
               >
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 text-left">
-                  <Briefcase className={`size-3 shrink-0 ${selectedJobId !== 'all' ? 'text-[#D4F82C]' : 'text-[#73766C]'}`} />
+                  <Briefcase className={`size-3 shrink-0 ${selectedJobId ? 'text-[#D4F82C]' : 'text-[#73766C]'}`} />
                   <span className="truncate">{selectedJobTitle}</span>
                 </div>
-                <ChevronDown className={`size-3 shrink-0 transition-transform duration-200 ${selectedJobId !== 'all' ? 'text-white' : 'text-[#73766C]'} ${isJobDropdownOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`size-3 shrink-0 transition-transform duration-200 ${selectedJobId ? 'text-white' : 'text-[#73766C]'} ${isJobDropdownOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {isJobDropdownOpen && (
@@ -2170,6 +2284,7 @@ export default function HotLeads() {
                 </div>
               )}
             </div>
+            )}
 
             {/* Source Filter Dropdown (All / External Candidates / Database) */}
             <div className="relative shrink-0">
@@ -2272,77 +2387,40 @@ export default function HotLeads() {
                 </button>
               </div>
             )}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* ── Unique Client Review Link for Selected Job (Free Trial Only) ── */}
-      {isTrialActive && selectedJobId !== 'all' && activeJobShortlist && (
-        <div className="px-4 pt-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 px-4 py-3 sm:px-5 sm:py-4 rounded-2xl border border-[#E4E7DC] bg-white shadow-xs">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="size-9 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] flex items-center justify-center shrink-0 shadow-xs">
-                <Share2 size={16} />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-[#111215]">
-                    Client Review Link
-                  </span>
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    ● {shortlistedCountForJob} Shortlisted (Live Realtime Sync)
-                  </span>
-                </div>
-                <p className="text-xs text-[#575A51] font-mono truncate mt-0.5">
-                  {activeJobShortlist.shortlistUrl}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(activeJobShortlist.shortlistUrl);
-                  setLinkCopied(true);
-                  setTimeout(() => setLinkCopied(false), 2500);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5] text-xs font-semibold transition-all shadow-xs cursor-pointer active:scale-95"
-              >
-                {linkCopied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} className="text-[#575A51]" />}
-                <span>{linkCopied ? 'Copied!' : 'Copy Link'}</span>
-              </button>
-
-              <a
-                href={activeJobShortlist.shortlistUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5] text-xs font-semibold transition-all shadow-xs cursor-pointer"
-              >
-                <ExternalLink size={13} className="text-[#575A51]" />
-                <span>Open Portal ↗</span>
-              </a>
-
-              <a
-                href={`https://wa.me/?text=${encodeURIComponent(
-                  `Hi! Here is the live candidate review link for ${activeJobShortlist.jobTitle}: ${activeJobShortlist.shortlistUrl}`
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#111215] hover:bg-[#202227] text-white text-xs font-semibold shadow-xs transition-all"
-              >
-                <MessageCircle size={13} className="text-[#25D366]" />
-                <span>WhatsApp</span>
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ── 4. Main Applications Table ── */}
       <div className="px-4 py-5 sm:px-6 lg:px-8">
         <div className="rounded-3xl border border-[#E4E7DC] bg-white overflow-hidden shadow-xs transition-colors">
-          {filteredLeads.length === 0 ? (
+          {!selectedJobId ? (
+            <div className="py-16 px-4 text-center">
+              <div className="size-12 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] flex items-center justify-center mx-auto mb-3 text-[#111215]">
+                <Briefcase className="w-6 h-6" />
+              </div>
+              <h3 className="text-base font-bold text-[#111215]">Select a job to view candidate responses</h3>
+              <p className="mt-1 text-xs text-[#575A51] max-w-md mx-auto">
+                Choose a job role from the filter above or click one below to view its applicants.
+              </p>
+              {jobs.length > 0 && (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2 max-w-2xl mx-auto">
+                  {jobs.slice(0, 12).map((j) => (
+                    <button
+                      key={j.id}
+                      type="button"
+                      onClick={() => setSelectedJobId(j.id)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-[#111215] hover:text-white hover:border-[#111215] text-xs font-semibold text-[#111215] transition-all cursor-pointer"
+                    >
+                      <Briefcase className="size-3" />
+                      <span>{j.title || 'Untitled Role'}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : filteredLeads.length === 0 ? (
             <div className="py-16 text-center">
               <div className="size-12 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] flex items-center justify-center mx-auto mb-3 text-[#111215]">
                 <User className="w-6 h-6" />
@@ -2404,12 +2482,13 @@ export default function HotLeads() {
                     return (
                       <tr
                         key={lead.id}
-                        className={`transition-colors duration-150 ${
+                        onClick={() => handleOpenCandidateModal(lead)}
+                        className={`transition-colors duration-150 cursor-pointer ${
                           isSelected ? 'bg-gray-100/70 dark:bg-white/[0.04]' : 'hover:bg-gray-50/70 dark:hover:bg-white/[0.02]'
                         }`}
                       >
                         {/* Checkbox */}
-                        <td className="px-3 py-3.5 text-center">
+                        <td className="px-3 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => toggleSelectLead(lead.id)}
@@ -2426,18 +2505,13 @@ export default function HotLeads() {
                         {/* Candidate Details */}
                         <td className="px-4 py-3.5">
                           <div className="flex items-center gap-3">
-                            <div className="size-9 shrink-0 rounded-full border border-gray-200 dark:border-white/[0.12] bg-emerald-50 dark:bg-emerald-500/10 text-xs font-bold text-emerald-700 dark:text-emerald-400 flex items-center justify-center shadow-xs">
+                            <div className="size-9 shrink-0 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] text-xs font-bold text-[#111215] flex items-center justify-center shadow-2xs">
                               {lead.candidateName.charAt(0).toUpperCase()}
                             </div>
                             <div className="min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenCandidateModal(lead)}
-                                className="geist-caption text-xs font-bold text-gray-900 dark:text-white hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors text-left flex items-center gap-1.5 group cursor-pointer"
-                              >
-                                <span className="group-hover:underline underline-offset-2">{lead.candidateName}</span>
-                                <Eye className="size-3 opacity-0 group-hover:opacity-100 text-emerald-500 transition-opacity" />
-                              </button>
+                              <div className="font-sans text-[13px] font-bold tracking-tight text-[#111215] group-hover:text-black transition-colors text-left flex items-center gap-1.5">
+                                <span className="truncate">{lead.candidateName}</span>
+                              </div>
                               <div className="geist-small text-[11px] text-gray-500 dark:text-[#8f8f8f] truncate font-mono mt-0.5">
                                 <a href={`mailto:${lead.candidateEmail}`} className="hover:underline">{lead.candidateEmail}</a>
                               </div>
@@ -2551,46 +2625,48 @@ export default function HotLeads() {
                             const screenerTotal = lead.screenerTotalCount ?? (hasScreener ? lead.screeningAnswers.length : 0);
 
                             return (
-                              <div className="space-y-1 min-w-[145px]">
+                              <div className="space-y-1.5 min-w-[150px]">
                                 <button
                                   type="button"
-                                  onClick={() => match && handleOpenScoreModal(lead, match)}
-                                  className={`group/btn inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-all cursor-pointer shadow-xs hover:shadow-sm ${
-                                    isHigh
-                                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/20 hover:border-emerald-500/50'
-                                      : isMedium
-                                      ? 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-400 hover:bg-blue-500/20 hover:border-blue-500/50'
-                                      : isModerate
-                                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 hover:border-amber-500/50'
-                                      : 'border-slate-500/30 bg-slate-500/10 text-slate-700 dark:text-slate-400 hover:bg-slate-500/20'
-                                  }`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (match) handleOpenScoreModal(lead, match);
+                                  }}
+                                  className="group/btn inline-flex items-center gap-1.5 px-2 py-1 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] hover:border-[#111215]/30 hover:bg-white text-left transition-all cursor-pointer"
                                   title="Click to view unbiased AI match evaluation breakdown & screener answers"
                                 >
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    <Sparkles className="size-3.5 shrink-0" />
-                                    <span className="font-mono font-bold text-xs tracking-tight">{score}%</span>
-                                  </div>
-                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 shrink-0 uppercase tracking-wider">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono font-bold text-[11px] tracking-tight shrink-0 ${
+                                      isHigh
+                                        ? 'bg-[#D4F82C] text-[#111215]'
+                                        : isMedium
+                                        ? 'bg-[#111215] text-white'
+                                        : 'bg-white border border-[#E4E7DC] text-[#111215]'
+                                    }`}
+                                  >
+                                    {score}%
+                                  </span>
+                                  <span className="text-[11px] font-semibold text-[#111215] pr-1 shrink-0">
                                     {grade}
                                   </span>
                                 </button>
 
-                                <div className="space-y-0.5 px-0.5">
+                                <div className="space-y-1 px-0.5">
                                   {totalReqSkills > 0 ? (
-                                    <div className="flex items-center gap-1 text-[11px] text-gray-500 dark:text-[#8f8f8f] font-mono">
-                                      <CheckCircle className="size-2.5 text-emerald-500 shrink-0" />
+                                    <div className="flex items-center gap-1 text-[11px] text-[#575A51] font-medium">
+                                      <CheckCircle className={`size-3 shrink-0 ${matchedSkillsCount > 0 ? 'text-emerald-600' : 'text-[#73766C]'}`} />
                                       <span>{matchedSkillsCount}/{totalReqSkills} skills matched</span>
                                     </div>
                                   ) : (
-                                    <div className="flex items-center gap-1 text-[11px] text-gray-500 dark:text-[#8f8f8f]">
-                                      <Zap className="size-2.5 text-blue-500 shrink-0" />
+                                    <div className="flex items-center gap-1 text-[11px] text-[#575A51]">
+                                      <Zap className="size-3 text-[#8FB305] shrink-0" />
                                       <span>{match?.expMatch?.label || 'Skills & Profile Fit'}</span>
                                     </div>
                                   )}
 
                                   {hasScreener && screenerTotal > 0 && (
-                                    <div className="flex items-center gap-1 text-[9.5px] font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 px-1.5 py-0.5 rounded border border-blue-500/20 w-fit">
-                                      <CheckCircle2 className="size-2.5 shrink-0" />
+                                    <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#111215] bg-[#F8F9F5] px-2 py-0.5 rounded-full border border-[#E4E7DC] w-fit">
+                                      <CheckCircle2 className="size-2.5 text-emerald-600 shrink-0" />
                                       <span>{screenerPassed}/{screenerTotal} Screener Passed</span>
                                     </div>
                                   )}
@@ -2614,7 +2690,7 @@ export default function HotLeads() {
                         </td>
 
                         {/* ATS Stage & Status with Quick Selector */}
-                        <td className="px-4 py-3.5">
+                        <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
                           <div className="flex flex-col gap-1 items-start">
                             <select
                               value={lead.status || 'Under Review'}
@@ -2657,16 +2733,16 @@ export default function HotLeads() {
                         </td>
 
                         {/* Actions */}
-                        <td className="px-4 py-3.5 text-right whitespace-nowrap min-w-[220px]">
+                        <td className="px-4 py-3.5 text-right whitespace-nowrap min-w-[200px]" onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1.5">
                             {/* Mask Resume Button */}
                             <button
                               type="button"
                               onClick={() => handleOpenMaskedResume(lead)}
-                              className="geist-caption inline-flex h-7 items-center justify-center gap-1.5 rounded-[5px] border border-purple-500/35 bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-2.5 text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+                              className="inline-flex h-7 items-center justify-center gap-1 rounded-full border border-[#E4E7DC] bg-white hover:bg-[#F8F9F5] text-[#111215] px-2.5 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
                               title="Masked Resume (Blind Client Copy: Auto-blanks email, phone & web links)"
                             >
-                              <Wand2 className="size-3 text-purple-500 shrink-0" />
+                              <Wand2 className="size-3 text-[#575A51] shrink-0" />
                               <span>Mask Resume</span>
                             </button>
 
@@ -2675,10 +2751,10 @@ export default function HotLeads() {
                             <button
                               type="button"
                               onClick={() => handleCopyJobClientLink(lead.jobId)}
-                              className="geist-caption inline-flex h-7 items-center justify-center gap-1 rounded-[5px] border border-blue-500/35 bg-blue-500/10 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 px-2 text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95 shrink-0"
+                              className="inline-flex h-7 items-center justify-center gap-1 rounded-full border border-[#E4E7DC] bg-white hover:bg-[#F8F9F5] text-[#111215] px-2.5 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
                               title="Copy Client Review Link for this job"
                             >
-                              <Share2 className="size-3 text-blue-500 shrink-0" />
+                              <Share2 className="size-3 text-[#575A51] shrink-0" />
                               <span className="hidden xl:inline">Link</span>
                             </button>
                             )}
@@ -2687,10 +2763,10 @@ export default function HotLeads() {
                             <button
                               type="button"
                               onClick={() => handleOpenCandidateModal(lead)}
-                              className="geist-caption inline-flex h-7 items-center justify-center gap-1.5 rounded-[5px] border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-3 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition-colors cursor-pointer shrink-0"
+                              className="inline-flex h-7 items-center justify-center gap-1 rounded-full bg-[#111215] hover:bg-[#202227] !text-white px-3 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
                               title="View full candidate details, ATS status & resume"
                             >
-                              <FileText className="size-3" />
+                              <FileText className="size-3 text-[#D4F82C]" />
                               <span>Details</span>
                             </button>
 
@@ -2700,7 +2776,7 @@ export default function HotLeads() {
                               onClick={() => handleDeleteSingleLead(lead)}
                               disabled={isDeletingLeads && deletingLeadId === lead.id}
                               title={`Delete application for ${lead.candidateName}`}
-                              className="geist-caption inline-flex h-7 items-center justify-center rounded-[5px] border border-red-500/30 bg-red-50 dark:bg-red-500/10 px-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E4E7DC] bg-white text-[#73766C] hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
                             >
                               {isDeletingLeads && deletingLeadId === lead.id ? (
                                 <RotateCw className="size-3 animate-spin" />
@@ -2720,21 +2796,24 @@ export default function HotLeads() {
         </div>
       </div>
 
-      {/* ── 5. Full Candidate Details & Resume Modal ── */}
+      {/* ── 5. Full Candidate Details & Resume Modal (Side-by-Side Layout) ── */}
       {selectedCandidateDetail && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-3 sm:p-5 backdrop-blur-md animate-in fade-in duration-150">
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-2 sm:p-4 backdrop-blur-md animate-in fade-in duration-150"
+          onClick={() => setSelectedCandidateDetail(null)}
+        >
           <div
-            className="w-full max-w-5xl h-[92vh] max-h-[850px] flex flex-col rounded-2xl border border-gray-200 dark:border-white/[0.14] bg-white dark:bg-[#0c0c0e] text-slate-900 dark:text-white shadow-2xl overflow-hidden"
+            className="w-full max-w-[96vw] xl:max-w-7xl h-[92vh] flex flex-col rounded-2xl border border-gray-200 dark:border-white/[0.14] bg-white dark:bg-[#0c0c0e] text-slate-900 dark:text-white shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Top Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-gray-200 dark:border-white/[0.11] bg-gray-50/80 dark:bg-[#111114]">
               <div className="flex items-center gap-3">
-                <div className="size-11 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center font-bold text-base shadow-md shadow-emerald-500/20">
+                <div className="size-11 rounded-2xl bg-[#111215] text-[#D4F82C] flex items-center justify-center font-bold text-base shadow-xs shrink-0">
                   {selectedCandidateDetail.candidateName.charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-base sm:text-lg text-[#111215] flex flex-wrap items-center gap-2">
                     <span>{selectedCandidateDetail.candidateName}</span>
                     {isTrialActive && (() => {
                       const match = getLeadMatchResult(selectedCandidateDetail);
@@ -2744,12 +2823,12 @@ export default function HotLeads() {
                         <button
                           type="button"
                           onClick={() => match && handleOpenScoreModal(selectedCandidateDetail, match)}
-                          className="inline-flex items-center gap-1.5 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/20 cursor-pointer transition-all"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#F8F9F5] text-[#111215] border border-[#E4E7DC] hover:bg-white cursor-pointer transition-all"
                           title="Click to view full unbiased scoring breakdown & screener answers"
                         >
-                          <Sparkles size={11} />
-                          <span>{score}% Match • {grade}</span>
-                          <span className="underline ml-0.5 text-[10px] opacity-80 font-sans">View Scoring</span>
+                          <span className="px-1.5 py-0.2 rounded-full bg-[#D4F82C] text-[#111215] font-mono font-bold text-[11px]">{score}%</span>
+                          <span>{grade}</span>
+                          <span className="underline ml-0.5 text-[10px] text-[#575A51]">View Scoring</span>
                         </button>
                       );
                     })()}
@@ -2784,8 +2863,12 @@ export default function HotLeads() {
               </button>
             </div>
 
-            {/* ATS Status Changer Banner */}
-            <div className="px-5 py-4 bg-gray-100/80 dark:bg-[#151518] border-b border-gray-200 dark:border-white/[0.08]">
+            {/* Organized Side-by-Side Modal Body: Left (Stage + Profile) | Right (Full-Height Resume) */}
+            <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+              {/* Left Pane: Stage Controls, Schedule Form, Client Feedback & ATS Profile */}
+              <div className="w-full lg:w-[46%] xl:w-[44%] flex flex-col min-h-0 overflow-y-auto border-b lg:border-b-0 lg:border-r border-gray-200 dark:border-white/[0.08] bg-gray-50/40 dark:bg-[#08080a]">
+                {/* ATS Status Changer Banner */}
+                <div className="px-4 py-3.5 bg-gray-100/80 dark:bg-[#151518] border-b border-gray-200 dark:border-white/[0.08]">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -2935,11 +3018,11 @@ export default function HotLeads() {
               {newStatusSelection === 'Interview Scheduled' && (
                 <div className="mt-3.5 pt-3.5 border-t border-gray-200 dark:border-white/[0.08] flex flex-col gap-3">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                      <Calendar size={14} />
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#111215]">
+                      <Calendar size={14} className="text-[#8FB305]" />
                       <span>Interview Schedule Details</span>
                     </div>
-                    <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                    <span className="text-[11px] text-[#73766C]">
                       Fields will be saved and sent to candidate via email notification
                     </span>
                   </div>
@@ -3096,9 +3179,9 @@ export default function HotLeads() {
                         });
                       }}
                       disabled={isUpdatingStatus}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-md shadow-indigo-600/20 transition-all disabled:opacity-50 cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#111215] hover:bg-[#202227] !text-white text-xs font-bold shadow-xs transition-all disabled:opacity-50 cursor-pointer shrink-0"
                     >
-                      {isUpdatingStatus ? <RotateCw size={13} className="animate-spin" /> : <Calendar size={13} />}
+                      {isUpdatingStatus ? <RotateCw size={13} className="animate-spin" /> : <Calendar size={13} className="text-[#D4F82C]" />}
                       <span>Schedule Interview & Save</span>
                     </button>
                   </div>
@@ -3106,78 +3189,8 @@ export default function HotLeads() {
               )}
             </div>
 
-            {/* Modal Tabs Header */}
-            <div className="flex items-center justify-between px-5 border-b border-gray-200 dark:border-white/[0.08] bg-white dark:bg-[#0c0c0e]">
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => setActiveModalTab('resume')}
-                  className={`py-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    activeModalTab === 'resume'
-                      ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white'
-                  }`}
-                >
-                  <FileText size={14} />
-                  <span>Resume Document</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveModalTab('profile')}
-                  className={`py-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    activeModalTab === 'profile'
-                      ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white'
-                  }`}
-                >
-                  <User size={14} />
-                  <span>ATS Profile & Details</span>
-                </button>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleOpenMaskedResume(selectedCandidateDetail)}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-md border border-purple-500/35 bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 transition-colors shadow-xs cursor-pointer active:scale-95"
-                  title="Masked Resume (Blind Client Copy: Auto-blanks email, phone & web links)"
-                >
-                  <Wand2 size={12} className="text-purple-500 shrink-0" />
-                  <span>Masked Resume</span>
-                </button>
-
-                {isTrialActive && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (selectedCandidateDetail) {
-                      handleCopyJobClientLink(selectedCandidateDetail.jobId);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-md border border-blue-500/35 bg-blue-500/10 hover:bg-blue-500/20 text-blue-700 dark:text-blue-300 transition-colors shadow-xs cursor-pointer active:scale-95"
-                  title="Copy Client Review Link for this job"
-                >
-                  <Share2 size={12} className="text-blue-500 shrink-0" />
-                  <span>Copy Client Link</span>
-                </button>
-                )}
-
-                {selectedCandidateDetail.resumeUrl && (
-                  <a
-                    href={selectedCandidateDetail.resumeUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md bg-gray-100 dark:bg-white/10 hover:bg-gray-200 dark:hover:bg-white/20 transition-colors"
-                  >
-                    <ExternalLink size={12} />
-                    <span>Open in New Tab</span>
-                  </a>
-                )}
-              </div>
-            </div>
-
-            {/* Modal Body */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-gray-50/50 dark:bg-[#08080a] space-y-4">
+                {/* Left Pane Profile & Feedback Content */}
+                <div className="p-4 sm:p-5 space-y-4">
               {/* ── CLIENT REVIEW PORTAL FEEDBACK CARD ── */}
               {(() => {
                 const clientFeedbackData = clientDecisionsMap.get(selectedCandidateDetail.candidateEmail?.toLowerCase()) || clientDecisionsMap.get(selectedCandidateDetail.id);
@@ -3232,55 +3245,31 @@ export default function HotLeads() {
               })()}
 
               {isLoadingCandidateProfile ? (
-                <div className="h-64 flex flex-col items-center justify-center gap-2 text-gray-400">
+                <div className="h-48 flex flex-col items-center justify-center gap-2 text-gray-400">
                   <RotateCw className="size-6 animate-spin text-emerald-500" />
                   <span className="text-xs">Loading candidate profile & resume...</span>
                 </div>
-              ) : activeModalTab === 'resume' ? (
-                <div className="w-full h-full min-h-[460px] flex flex-col rounded-xl border border-gray-200 dark:border-white/[0.1] bg-white dark:bg-[#000] overflow-hidden">
-                  {selectedCandidateDetail.resumeUrl ? (
-                    <iframe
-                      src={
-                        selectedCandidateDetail.resumeUrl.endsWith('.docx')
-                          ? `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(selectedCandidateDetail.resumeUrl)}`
-                          : selectedCandidateDetail.resumeUrl
-                      }
-                      className="w-full h-[520px] border-0"
-                      title="Candidate Resume"
-                    />
-                  ) : (
-                    <div className="p-8 text-center my-auto">
-                      <FileText className="size-12 mx-auto text-gray-300 dark:text-gray-600 mb-3" />
-                      <h4 className="font-bold text-sm text-slate-800 dark:text-slate-200">
-                        Resume document file not uploaded
-                      </h4>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
-                        Candidate applied with profile credentials. Check the ATS Profile tab to review education, experience, and skill details.
-                      </p>
-                    </div>
-                  )}
-                </div>
               ) : (
-                /* Profile Tab */
-                <div className="space-y-5">
+                /* Profile Details (always visible on left column) */
+                <div className="space-y-4">
                   {/* AI Match Overview Card (Free Trial Only) */}
                   {isTrialActive && (() => {
                     const match = getLeadMatchResult(selectedCandidateDetail);
                     if (!match) return null;
                     return (
-                      <div className="p-4 rounded-xl border border-emerald-500/25 bg-emerald-500/5 dark:bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+                      <div className="p-4 rounded-2xl border border-[#E4E7DC] bg-white flex flex-wrap items-center justify-between gap-3 shadow-2xs">
                         <div className="flex items-center gap-3">
-                          <div className="size-11 rounded-xl bg-emerald-500 text-white font-mono font-bold text-sm flex items-center justify-center shadow-md shrink-0">
+                          <div className="size-11 rounded-xl bg-[#D4F82C] text-[#111215] font-mono font-black text-sm flex items-center justify-center shrink-0">
                             {match.overallScore}%
                           </div>
                           <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-xs text-gray-900 dark:text-white">Role Match: {match.matchGrade}</span>
-                              <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                                <Scale size={11} /> 100% Unbiased Merit
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-xs text-[#111215]">Role Match: {match.matchGrade}</span>
+                              <span className="text-[10px] text-[#575A51] font-semibold flex items-center gap-1">
+                                <Scale size={11} className="text-[#8FB305]" /> 100% Unbiased Merit
                               </span>
                             </div>
-                            <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                            <p className="text-[11px] text-[#73766C] mt-0.5">
                               {match.skillMatch.ratioText} • {match.expMatch.label} • {match.eduMatch.label}
                             </p>
                           </div>
@@ -3289,7 +3278,7 @@ export default function HotLeads() {
                         <button
                           type="button"
                           onClick={() => handleOpenScoreModal(selectedCandidateDetail, match)}
-                          className="px-3 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                          className="px-3 py-1.5 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-[#111215] hover:!text-white text-[#111215] text-xs font-semibold transition-all cursor-pointer flex items-center gap-1.5"
                         >
                           <Sparkles size={12} />
                           <span>View Full Score Breakdown</span>
@@ -3300,25 +3289,25 @@ export default function HotLeads() {
 
                   {/* Quick Apply Screener Verification Card */}
                   {selectedCandidateDetail.screeningAnswers && selectedCandidateDetail.screeningAnswers.length > 0 && (
-                    <div className="p-4 rounded-xl border border-blue-500/25 bg-blue-500/5 dark:bg-blue-500/10 space-y-3">
+                    <div className="p-4 rounded-2xl border border-[#E4E7DC] bg-white space-y-3 shadow-2xs">
                       <div className="flex items-center justify-between flex-wrap gap-2">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center font-black text-xs shadow-xs">
+                          <div className="w-8 h-8 rounded-lg bg-[#111215] text-[#D4F82C] flex items-center justify-center font-black text-xs">
                             <CheckCircle2 size={16} />
                           </div>
                           <div>
-                            <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <h4 className="text-xs font-bold text-[#111215] flex items-center gap-1.5 flex-wrap">
                               <span>Quick Apply Screener Answers</span>
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 font-bold uppercase tracking-wider">
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#F8F9F5] border border-[#E4E7DC] text-[#575A51] font-bold uppercase tracking-wider">
                                 {selectedCandidateDetail.screeningAnswers.length} Questions
                               </span>
                             </h4>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <p className="text-[11px] text-[#73766C]">
                               Candidate responses to screener questions submitted during Quick Apply.
                             </p>
                           </div>
                         </div>
-                        <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-600 text-white flex items-center gap-1.5 shadow-xs">
+                        <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-[#D4F82C] text-[#111215] flex items-center gap-1.5">
                           <CheckCircle2 size={12} />
                           <span>{selectedCandidateDetail.screenerPassedCount ?? selectedCandidateDetail.screeningAnswers.length}/{selectedCandidateDetail.screeningAnswers.length} Criteria Passed</span>
                         </span>
@@ -3459,6 +3448,83 @@ export default function HotLeads() {
                   </div>
                 </div>
               )}
+                </div>
+              </div>
+
+              {/* Right Pane: Side-by-Side Full-Height Resume Document */}
+              <div className="w-full lg:w-[54%] xl:w-[56%] flex flex-col min-h-[420px] lg:min-h-0 bg-gray-100/60 dark:bg-[#050507]">
+                <div className="px-4 py-2.5 border-b border-[#E4E7DC] bg-white flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#111215]">
+                    <FileText size={14} className="text-[#8FB305]" />
+                    <span>Resume Document</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenMaskedResume(selectedCandidateDetail)}
+                      className="inline-flex h-7 items-center gap-1.5 text-[11px] font-semibold px-3 rounded-full border border-[#E4E7DC] bg-white hover:bg-[#F8F9F5] text-[#111215] transition-colors cursor-pointer"
+                      title="Masked Resume (Blind Client Copy: Auto-blanks email, phone & web links)"
+                    >
+                      <Wand2 size={12} className="text-[#575A51] shrink-0" />
+                      <span>Masked Resume</span>
+                    </button>
+
+                    {isTrialActive && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedCandidateDetail) {
+                          handleCopyJobClientLink(selectedCandidateDetail.jobId);
+                        }
+                      }}
+                      className="inline-flex h-7 items-center gap-1.5 text-[11px] font-semibold px-3 rounded-full border border-[#E4E7DC] bg-white hover:bg-[#F8F9F5] text-[#111215] transition-colors cursor-pointer"
+                      title="Copy Client Review Link for this job"
+                    >
+                      <Share2 size={12} className="text-[#575A51] shrink-0" />
+                      <span>Copy Client Link</span>
+                    </button>
+                    )}
+
+                    {selectedCandidateDetail.resumeUrl && (
+                      <a
+                        href={selectedCandidateDetail.resumeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-7 items-center gap-1.5 text-[11px] font-semibold px-3 rounded-full bg-[#111215] hover:bg-[#202227] !text-white transition-colors"
+                      >
+                        <ExternalLink size={12} className="text-[#D4F82C]" />
+                        <span>Open in New Tab</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex-1 min-h-0 p-3 flex flex-col">
+                  <div className="flex-1 min-h-0 flex flex-col rounded-xl border border-gray-200 dark:border-white/[0.1] bg-white dark:bg-[#000] overflow-hidden shadow-xs">
+                    {selectedCandidateDetail.resumeUrl ? (
+                      <iframe
+                        src={
+                          selectedCandidateDetail.resumeUrl.endsWith('.docx')
+                            ? `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(selectedCandidateDetail.resumeUrl)}`
+                            : selectedCandidateDetail.resumeUrl
+                        }
+                        className="w-full h-full flex-1 border-0"
+                        title="Candidate Resume"
+                      />
+                    ) : (
+                      <div className="p-8 text-center my-auto">
+                        <FileText className="size-12 mx-auto text-gray-300 dark:text-gray-600 mb-3" />
+                        <h4 className="font-bold text-sm text-slate-800 dark:text-slate-200">
+                          Resume document file not uploaded
+                        </h4>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 max-w-md mx-auto mt-1">
+                          Candidate applied with profile credentials. Review education, experience, and skills on the left panel.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Modal Footer */}

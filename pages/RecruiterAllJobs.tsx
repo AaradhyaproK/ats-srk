@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { collection, query, onSnapshot, where, doc, updateDoc, deleteDoc, arrayUnion, getDocs, getDoc, setDoc } from 'firebase/firestore';
+import { collection, query, onSnapshot, where, doc, updateDoc, deleteDoc, arrayUnion, getDocs, getDoc, setDoc, Timestamp, limit } from 'firebase/firestore';
 
 import { db } from '../services/firebase';
 
@@ -62,6 +62,9 @@ import {
   Zap,
   RotateCw,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
 } from 'lucide-react';
 import { generateDefaultScreeningQuestions, ScreeningQuestion } from '../services/screeningService';
 
@@ -323,6 +326,27 @@ const RecruiterAllJobs: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedEmploymentType, setSelectedEmploymentType] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Active' | 'Expired'>('All');
+  const [datePostedFilter, setDatePostedFilter] = useState<'last_30_days' | 'this_month' | 'custom' | 'all'>('last_30_days');
+  const [loadOlderJobs, setLoadOlderJobs] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const JOBS_PER_PAGE = 12;
+  const [customDateStart, setCustomDateStart] = useState<string>('');
+  const [customDateEnd, setCustomDateEnd] = useState<string>('');
+  const [showDatePickerPopover, setShowDatePickerPopover] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => new Date());
+  const datePickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showDatePickerPopover) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (datePickerRef.current && !datePickerRef.current.contains(e.target as Node)) {
+        setShowDatePickerPopover(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showDatePickerPopover]);
 
   // Modals
   const [editingJobId, setEditingJobId] = useState<string | null>(null);
@@ -366,6 +390,7 @@ const RecruiterAllJobs: React.FC = () => {
 
   const [sendingInvites, setSendingInvites] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedWhatsAppMsg, setCopiedWhatsAppMsg] = useState(false);
   const [parsingDoc, setParsingDoc] = useState(false);
 
   // Edit Candidate State inside Invite Modal
@@ -408,6 +433,7 @@ const RecruiterAllJobs: React.FC = () => {
   const [editingQuestionText, setEditingQuestionText] = useState('');
   const [editingQuestionType, setEditingQuestionType] = useState<'yes_no' | 'short_text' | 'number'>('yes_no');
   const [showScreenerConfig, setShowScreenerConfig] = useState(true);
+  const [enableScreenerQuestions, setEnableScreenerQuestions] = useState(false);
   const lastInvitedJobIdRef = useRef<string | null>(null);
 
   // Always enforce Day Mode for the Recruiter section
@@ -439,6 +465,7 @@ const RecruiterAllJobs: React.FC = () => {
 
       setIsAiVideoInterview(false);
       setInviteMode('bulk');
+      setEnableScreenerQuestions(Boolean((invitingJob as any).enableScreenerQuestions));
 
       // Initialize Screening Questions from job or defaults
       if (Array.isArray((invitingJob as any).screeningQuestions) && (invitingJob as any).screeningQuestions.length > 0) {
@@ -463,6 +490,14 @@ const RecruiterAllJobs: React.FC = () => {
         const jQ = jData?.screeningQuestions;
         const iQ = iData?.screeningQuestions;
         const savedQ = (Array.isArray(jQ) && jQ.length > 0) ? jQ : ((Array.isArray(iQ) && iQ.length > 0) ? iQ : null);
+        const savedEnableScreener =
+          typeof jData?.enableScreenerQuestions === 'boolean'
+            ? jData.enableScreenerQuestions
+            : (typeof iData?.enableScreenerQuestions === 'boolean' ? iData.enableScreenerQuestions : undefined);
+
+        if (typeof savedEnableScreener === 'boolean') {
+          setEnableScreenerQuestions(savedEnableScreener);
+        }
 
         const latestEmails = (Array.isArray(iData?.candidateEmails) && iData.candidateEmails.length > 0)
           ? iData.candidateEmails
@@ -479,6 +514,7 @@ const RecruiterAllJobs: React.FC = () => {
           if (!prev || prev.id !== currentJobId) return prev;
           return {
             ...prev,
+            ...(typeof savedEnableScreener === 'boolean' ? { enableScreenerQuestions: savedEnableScreener } : {}),
             ...(savedQ ? { screeningQuestions: savedQ } : {}),
             ...(latestEmails ? { candidateEmails: latestEmails } : {}),
             ...(latestData ? { candidateData: latestData } : {}),
@@ -502,6 +538,62 @@ const RecruiterAllJobs: React.FC = () => {
     }
     if (checked && inviteMode !== 'invited') {
       setInviteMode('ai_suggest');
+    }
+  };
+
+  const buildWhatsAppGroupJobMessage = (job: AllJobItem, applyLink: string): string => {
+    const expStr =
+      job.minExperience !== undefined && job.maxExperience !== undefined && String(job.minExperience) !== '' && String(job.maxExperience) !== ''
+        ? `${job.minExperience} - ${job.maxExperience} Years`
+        : (job.experience ? String(job.experience) : '');
+    const salaryStr = job.salaryRange || job.salary || '';
+    const eduStr = job.education || job.qualifications || '';
+    const skillsStr = Array.isArray(job.skills) ? job.skills.filter(Boolean).join(', ') : (job.skills || '');
+    const codeStr = job.accessCode || job.jobNo || '';
+
+    const lines: string[] = [
+      `*Hiring: ${job.title || 'Job Opening'}*${codeStr ? ` (#${codeStr})` : ''}`,
+      '',
+    ];
+
+    if (job.location) lines.push(`*Location:* ${job.location}`);
+    if (expStr) lines.push(`*Experience:* ${expStr}`);
+    if (salaryStr) lines.push(`*Salary / CTC:* ${salaryStr}`);
+    if (job.employmentType) lines.push(`*Job Type:* ${job.employmentType}`);
+    if (eduStr) lines.push(`*Education:* ${eduStr}`);
+    if (job.genderRequirement && job.genderRequirement !== 'Any') lines.push(`*Gender:* ${job.genderRequirement}`);
+    if (skillsStr) lines.push(`*Skills:* ${skillsStr}`);
+
+    if (job.description) {
+      lines.push('', `*Job Description:*`, job.description.trim());
+    }
+
+    if (Array.isArray(job.customFields) && job.customFields.length > 0) {
+      const extraLines = job.customFields
+        .filter((f) => f.key && f.value && !/company/i.test(f.key))
+        .map((f) => `*${f.key}:* ${f.value}`);
+      if (extraLines.length > 0) {
+        lines.push('', ...extraLines);
+      }
+    }
+
+    lines.push('', `*Apply Here:* ${applyLink}`);
+    return lines.join('\n');
+  };
+
+  const handleToggleEnableScreenerQuestions = async () => {
+    const nextVal = !enableScreenerQuestions;
+    setEnableScreenerQuestions(nextVal);
+    setInvitingJob(prev => prev ? { ...prev, enableScreenerQuestions: nextVal } as any : null);
+    setJobs(prevJobs => prevJobs.map(j => j.id === invitingJob?.id ? { ...j, enableScreenerQuestions: nextVal } : j));
+    if (!invitingJob?.id) return;
+    try {
+      await Promise.all([
+        setDoc(doc(db, 'jobs', invitingJob.id), { enableScreenerQuestions: nextVal, updatedAt: new Date() }, { merge: true }).catch(() => {}),
+        setDoc(doc(db, 'interviews', invitingJob.id), { enableScreenerQuestions: nextVal, updatedAt: new Date() }, { merge: true }).catch(() => {})
+      ]);
+    } catch (err) {
+      console.warn('Could not persist enableScreenerQuestions:', err);
     }
   };
 
@@ -1268,9 +1360,13 @@ const RecruiterAllJobs: React.FC = () => {
     });
 
     const unsubs: (() => void)[] = [];
+    const thirtyDaysAgoTs = Timestamp.fromMillis(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
     if (isAdmin) {
-      const unsubJobs = onSnapshot(query(collection(db, 'jobs')), (snap) => {
+      const adminJobsQ = loadOlderJobs
+        ? query(collection(db, 'jobs'), limit(250))
+        : query(collection(db, 'jobs'), where('createdAt', '>=', thirtyDaysAgoTs), limit(80));
+      const unsubJobs = onSnapshot(adminJobsQ, (snap) => {
         hasReceivedFirestoreData = true;
         fetchedPrimaryJobs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         mergeAndSetJobs();
@@ -1280,7 +1376,10 @@ const RecruiterAllJobs: React.FC = () => {
       });
       unsubs.push(unsubJobs);
 
-      const unsubInterviews = onSnapshot(query(collection(db, 'interviews')), (snap) => {
+      const adminInterviewsQ = loadOlderJobs
+        ? query(collection(db, 'interviews'), limit(250))
+        : query(collection(db, 'interviews'), where('createdAt', '>=', thirtyDaysAgoTs), limit(80));
+      const unsubInterviews = onSnapshot(adminInterviewsQ, (snap) => {
         hasReceivedFirestoreData = true;
         fetchedPrimaryInterviews = snap.docs
           .map((d) => ({ id: d.id, ...d.data() }))
@@ -1292,9 +1391,10 @@ const RecruiterAllJobs: React.FC = () => {
       });
       unsubs.push(unsubInterviews);
     } else {
+      const recLimit = loadOlderJobs ? 250 : 50;
       if (primaryUid) {
         // 1. Team jobs (teamId == primaryUid)
-        const unsubTeamJobs = onSnapshot(query(collection(db, 'jobs'), where('teamId', '==', primaryUid)), (snap) => {
+        const unsubTeamJobs = onSnapshot(query(collection(db, 'jobs'), where('teamId', '==', primaryUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedTeamJobs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           mergeAndSetJobs();
@@ -1304,7 +1404,7 @@ const RecruiterAllJobs: React.FC = () => {
         unsubs.push(unsubTeamJobs);
 
         // 2. Primary recruiter's direct jobs (recruiterUID == primaryUid)
-        const unsubPrimaryJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid)), (snap) => {
+        const unsubPrimaryJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedPrimaryJobs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           mergeAndSetJobs();
@@ -1314,7 +1414,7 @@ const RecruiterAllJobs: React.FC = () => {
         unsubs.push(unsubPrimaryJobs);
 
         // 3. Parent recruiter jobs (parentRecruiterId == primaryUid)
-        const unsubParentJobs = onSnapshot(query(collection(db, 'jobs'), where('parentRecruiterId', '==', primaryUid)), (snap) => {
+        const unsubParentJobs = onSnapshot(query(collection(db, 'jobs'), where('parentRecruiterId', '==', primaryUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedParentJobs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           mergeAndSetJobs();
@@ -1322,7 +1422,7 @@ const RecruiterAllJobs: React.FC = () => {
         unsubs.push(unsubParentJobs);
 
         // 4. Team interviews (teamId == primaryUid)
-        const unsubTeamInterviews = onSnapshot(query(collection(db, 'interviews'), where('teamId', '==', primaryUid)), (snap) => {
+        const unsubTeamInterviews = onSnapshot(query(collection(db, 'interviews'), where('teamId', '==', primaryUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedTeamInterviews = snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
@@ -1334,7 +1434,7 @@ const RecruiterAllJobs: React.FC = () => {
         unsubs.push(unsubTeamInterviews);
 
         // 5. Primary recruiter's direct interviews (recruiterUID == primaryUid)
-        const unsubPrimaryInterviews = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid)), (snap) => {
+        const unsubPrimaryInterviews = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedPrimaryInterviews = snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
@@ -1346,7 +1446,7 @@ const RecruiterAllJobs: React.FC = () => {
         unsubs.push(unsubPrimaryInterviews);
 
         // 6. Parent recruiter interviews (parentRecruiterId == primaryUid)
-        const unsubParentInterviews = onSnapshot(query(collection(db, 'interviews'), where('parentRecruiterId', '==', primaryUid)), (snap) => {
+        const unsubParentInterviews = onSnapshot(query(collection(db, 'interviews'), where('parentRecruiterId', '==', primaryUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedParentInterviews = snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
@@ -1358,7 +1458,7 @@ const RecruiterAllJobs: React.FC = () => {
 
       // If sub-recruiter (userUid !== primaryUid), also listen to jobs and interviews created by this sub-recruiter
       if (userUid && userUid !== primaryUid) {
-        const unsubUserJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', userUid)), (snap) => {
+        const unsubUserJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', userUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedUserJobs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           mergeAndSetJobs();
@@ -1367,7 +1467,7 @@ const RecruiterAllJobs: React.FC = () => {
         });
         unsubs.push(unsubUserJobs);
 
-        const unsubUserInterviews = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', userUid)), (snap) => {
+        const unsubUserInterviews = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', userUid), limit(recLimit)), (snap) => {
           hasReceivedFirestoreData = true;
           fetchedUserInterviews = snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
@@ -1383,7 +1483,7 @@ const RecruiterAllJobs: React.FC = () => {
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, [userUid, userRole, userTeamId, userParentRecruiterId, userPrimaryRecruiterUID]);
+  }, [userUid, userRole, userTeamId, userParentRecruiterId, userPrimaryRecruiterUID, loadOlderJobs]);
 
   // Real-time tracking of candidate applications count per job
   const [appliedCountMap, setAppliedCountMap] = useState<Record<string, number>>({});
@@ -1512,9 +1612,51 @@ const RecruiterAllJobs: React.FC = () => {
         (statusFilter === 'Active' && isJobActive) ||
         (statusFilter === 'Expired' && isExpired);
 
-      return matchesSearch && matchesCategory && matchesType && matchesStatus;
+      let matchesDate = true;
+      if (datePostedFilter !== 'all') {
+        const rawCreated = job.createdAt;
+        let createdMs = 0;
+        if (rawCreated instanceof Date) createdMs = rawCreated.getTime();
+        else if (typeof rawCreated?.toMillis === 'function') createdMs = rawCreated.toMillis();
+        else if (typeof rawCreated?.toDate === 'function') createdMs = rawCreated.toDate().getTime();
+        else if (typeof rawCreated?.seconds === 'number') createdMs = rawCreated.seconds * 1000;
+        else if (rawCreated) {
+          const parsed = new Date(rawCreated).getTime();
+          if (!Number.isNaN(parsed)) createdMs = parsed;
+        }
+
+        if (datePostedFilter === 'last_30_days') {
+          const thirtyDaysAgoMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+          matchesDate = createdMs >= thirtyDaysAgoMs;
+        } else if (datePostedFilter === 'this_month') {
+          const now = new Date();
+          const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+          matchesDate = createdMs >= startOfMonth;
+        } else if (datePostedFilter === 'custom') {
+          if (customDateStart) {
+            const startMs = new Date(`${customDateStart}T00:00:00`).getTime();
+            if (!Number.isNaN(startMs) && createdMs < startMs) matchesDate = false;
+          }
+          if (customDateEnd) {
+            const endMs = new Date(`${customDateEnd}T23:59:59.999`).getTime();
+            if (!Number.isNaN(endMs) && createdMs > endMs) matchesDate = false;
+          }
+        }
+      }
+
+      return matchesSearch && matchesCategory && matchesType && matchesStatus && matchesDate;
     });
-  }, [jobs, searchQuery, selectedCategory, selectedEmploymentType, statusFilter]);
+  }, [jobs, searchQuery, selectedCategory, selectedEmploymentType, statusFilter, datePostedFilter, customDateStart, customDateEnd]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, selectedCategory, selectedEmploymentType, statusFilter, datePostedFilter, customDateStart, customDateEnd]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredJobs.length / JOBS_PER_PAGE));
+  const paginatedJobs = useMemo(() => {
+    const startIdx = (currentPage - 1) * JOBS_PER_PAGE;
+    return filteredJobs.slice(startIdx, startIdx + JOBS_PER_PAGE);
+  }, [filteredJobs, currentPage]);
 
   const getAppliedCount = (job: AllJobItem): number => {
     const keys = [
@@ -2235,6 +2377,7 @@ const RecruiterAllJobs: React.FC = () => {
 
         const updatePayload = {
           isAiVideoInterview,
+          enableScreenerQuestions,
           screeningQuestions: jobScreeningQuestions,
           candidateEmails: updatedCandidateEmails,
           candidateData: arrayUnion(...candidateDataToAdd),
@@ -2245,11 +2388,12 @@ const RecruiterAllJobs: React.FC = () => {
           setDoc(doc(db, 'interviews', invitingJob.id), updatePayload, { merge: true }).catch(() => {}),
           setDoc(doc(db, 'jobs', invitingJob.id), updatePayload, { merge: true }).catch(() => {})
         ]);
-        setInvitingJob(prev => prev ? { ...prev, screeningQuestions: jobScreeningQuestions, candidateEmails: updatedCandidateEmails } as any : null);
-        setJobs(prevJobs => prevJobs.map(j => j.id === invitingJob.id ? { ...j, screeningQuestions: jobScreeningQuestions, candidateEmails: updatedCandidateEmails } : j));
+        setInvitingJob(prev => prev ? { ...prev, enableScreenerQuestions, screeningQuestions: jobScreeningQuestions, candidateEmails: updatedCandidateEmails } as any : null);
+        setJobs(prevJobs => prevJobs.map(j => j.id === invitingJob.id ? { ...j, enableScreenerQuestions, screeningQuestions: jobScreeningQuestions, candidateEmails: updatedCandidateEmails } : j));
       } else {
         const updatePayload = {
           isAiVideoInterview,
+          enableScreenerQuestions,
           screeningQuestions: jobScreeningQuestions,
           updatedAt: new Date()
         };
@@ -2257,8 +2401,8 @@ const RecruiterAllJobs: React.FC = () => {
           setDoc(doc(db, 'interviews', invitingJob.id), updatePayload, { merge: true }).catch(() => {}),
           setDoc(doc(db, 'jobs', invitingJob.id), updatePayload, { merge: true }).catch(() => {})
         ]);
-        setInvitingJob(prev => prev ? { ...prev, screeningQuestions: jobScreeningQuestions } as any : null);
-        setJobs(prevJobs => prevJobs.map(j => j.id === invitingJob.id ? { ...j, screeningQuestions: jobScreeningQuestions } : j));
+        setInvitingJob(prev => prev ? { ...prev, enableScreenerQuestions, screeningQuestions: jobScreeningQuestions } as any : null);
+        setJobs(prevJobs => prevJobs.map(j => j.id === invitingJob.id ? { ...j, enableScreenerQuestions, screeningQuestions: jobScreeningQuestions } : j));
       }
 
       const targetLink = isAiVideoInterview
@@ -2429,26 +2573,52 @@ const RecruiterAllJobs: React.FC = () => {
 
       {/* Search & Filter Toolbar in Bento Card */}
       <section className="px-4 pt-4 sm:px-6 lg:px-8">
-        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-3 sm:p-4 shadow-xs">
-          <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="flex flex-wrap items-center gap-2 flex-1">
-              <div className="relative w-full sm:w-auto sm:min-w-[260px] xl:max-w-md flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#73766C] w-3.5 h-3.5" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search jobs by Job No, title, skills, location..."
-                  className="h-9 w-full rounded-full border border-[#E4E7DC] bg-[#F8F9F5] pl-9 pr-8 text-xs text-[#111215] outline-none transition-colors placeholder:text-[#73766C] focus:border-[#111215] focus:bg-white"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => setSearchQuery('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#73766C] hover:text-[#111215] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-3.5 sm:p-4 shadow-xs space-y-3">
+          {/* Row 1: Search + Status Pills + Reset */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="relative flex-1 min-w-0">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#73766C] w-3.5 h-3.5" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search jobs by Job No, title, skills, location..."
+                className="h-9 w-full rounded-full border border-[#E4E7DC] bg-[#F8F9F5] pl-9 pr-8 text-xs text-[#111215] outline-none transition-colors placeholder:text-[#73766C] focus:border-[#111215] focus:bg-white"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#73766C] hover:text-[#111215] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <div className="flex rounded-full border border-[#E4E7DC] bg-[#F8F9F5] p-1">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    viewMode === 'cards' ? '!bg-[#111215] !text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
+                  title="Card view"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>Cards</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    viewMode === 'table' ? '!bg-[#111215] !text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
+                  title="Tabular view"
+                >
+                  <Table className="w-3.5 h-3.5" />
+                  <span>Table</span>
+                </button>
               </div>
 
               <div className="flex rounded-full border border-[#E4E7DC] bg-[#F8F9F5] p-1">
@@ -2467,15 +2637,36 @@ const RecruiterAllJobs: React.FC = () => {
                   </button>
                 ))}
               </div>
-            </div>
 
+              {(searchQuery || statusFilter !== 'All' || selectedCategory !== 'All' || selectedEmploymentType !== 'All' || datePostedFilter !== 'last_30_days') && (
+                <button
+                  onClick={() => {
+                    setSearchQuery('');
+                    setStatusFilter('All');
+                    setSelectedCategory('All');
+                    setSelectedEmploymentType('All');
+                    setDatePostedFilter('last_30_days');
+                    setCustomDateStart('');
+                    setCustomDateEnd('');
+                    setShowDatePickerPopover(false);
+                  }}
+                  className="inline-flex h-9 items-center justify-center rounded-full border border-[#E4E7DC] bg-white px-3.5 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5] cursor-pointer shadow-2xs"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: Compact Dept, Type & Posted Date Filter */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-[#E4E7DC]/70">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C]">Dept</span>
                 <select
                   value={selectedCategory}
                   onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="h-8 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] font-medium outline-none transition-colors focus:border-[#111215] focus:bg-white cursor-pointer"
+                  className="h-8 max-w-[180px] rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] font-medium outline-none focus:outline-none focus:ring-0 focus:border-[#111215] focus:bg-white cursor-pointer"
                 >
                   {categoriesList.map(cat => (
                     <option key={cat} value={cat}>{cat === 'All' ? 'All Departments' : cat}</option>
@@ -2483,27 +2674,194 @@ const RecruiterAllJobs: React.FC = () => {
                 </select>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C]">Type</span>
                 <select
                   value={selectedEmploymentType}
                   onChange={(e) => setSelectedEmploymentType(e.target.value)}
-                  className="h-8 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] font-medium outline-none transition-colors focus:border-[#111215] focus:bg-white cursor-pointer"
+                  className="h-8 max-w-[150px] rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] font-medium outline-none focus:outline-none focus:ring-0 focus:border-[#111215] focus:bg-white cursor-pointer"
                 >
                   {employmentTypesList.map(type => (
                     <option key={type} value={type}>{type === 'All' ? 'All Job Types' : type}</option>
                   ))}
                 </select>
               </div>
+            </div>
 
-              {(searchQuery || statusFilter !== 'All' || selectedCategory !== 'All' || selectedEmploymentType !== 'All') && (
+            {/* Posted Period Segmented Control + Blue Calendar Range Popover */}
+            <div className="relative flex items-center gap-2" ref={datePickerRef}>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C]">Posted</span>
+              <div className="flex flex-wrap rounded-full border border-[#E4E7DC] bg-[#F8F9F5] p-1">
                 <button
-                  onClick={() => { setSearchQuery(''); setStatusFilter('All'); setSelectedCategory('All'); setSelectedEmploymentType('All'); }}
-                  className="inline-flex h-8 items-center justify-center rounded-full border border-[#E4E7DC] bg-white px-3 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5] cursor-pointer shadow-2xs"
+                  type="button"
+                  onClick={() => {
+                    setDatePostedFilter('last_30_days');
+                    setShowDatePickerPopover(false);
+                  }}
+                  className={`inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    datePostedFilter === 'last_30_days' ? '!bg-[#111215] !text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
                 >
-                  Reset
+                  Last 30 Days
                 </button>
-              )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDatePostedFilter('this_month');
+                    setShowDatePickerPopover(false);
+                  }}
+                  className={`inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    datePostedFilter === 'this_month' ? '!bg-[#111215] !text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
+                >
+                  This Month
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoadOlderJobs(true);
+                    setDatePostedFilter('custom');
+                    setShowDatePickerPopover(prev => !prev);
+                  }}
+                  className={`inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    datePostedFilter === 'custom' ? '!bg-blue-600 !text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
+                >
+                  <Calendar className="w-3 h-3" />
+                  <span>
+                    {datePostedFilter === 'custom' && customDateStart
+                      ? `${customDateStart.slice(5)}${customDateEnd ? ` → ${customDateEnd.slice(5)}` : ''}`
+                      : 'Selective Period'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoadOlderJobs(true);
+                    setDatePostedFilter('all');
+                    setShowDatePickerPopover(false);
+                  }}
+                  className={`inline-flex h-6 items-center rounded-full px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    datePostedFilter === 'all' ? '!bg-[#111215] !text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
+                >
+                  All Time
+                </button>
+              </div>
+
+              {/* Calendar Range Picker Popover with Blue Selection Area */}
+              {showDatePickerPopover && (() => {
+                const year = calendarMonth.getFullYear();
+                const month = calendarMonth.getMonth();
+                const firstDay = new Date(year, month, 1).getDay();
+                const daysInMonth = new Date(year, month + 1, 0).getDate();
+                const monthLabel = calendarMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+                const pad = (n: number) => String(n).padStart(2, '0');
+                const toIso = (d: number) => `${year}-${pad(month + 1)}-${pad(d)}`;
+
+                const handleDayClick = (iso: string) => {
+                  if (!customDateStart || (customDateStart && customDateEnd)) {
+                    setCustomDateStart(iso);
+                    setCustomDateEnd('');
+                  } else if (iso < customDateStart) {
+                    setCustomDateEnd(customDateStart);
+                    setCustomDateStart(iso);
+                  } else {
+                    setCustomDateEnd(iso);
+                  }
+                  setDatePostedFilter('custom');
+                };
+
+                const cells: (number | null)[] = [
+                  ...Array(firstDay).fill(null),
+                  ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+                ];
+
+                return (
+                  <div className="absolute right-0 top-full mt-2 z-50 w-[296px] rounded-2xl border border-[#E4E7DC] bg-white p-3.5 shadow-xl">
+                    <div className="flex items-center justify-between mb-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setCalendarMonth(new Date(year, month - 1, 1))}
+                        className="p-1.5 rounded-lg hover:bg-[#F8F9F5] text-[#111215] cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="text-xs font-bold text-[#111215]">{monthLabel}</span>
+                      <button
+                        type="button"
+                        onClick={() => setCalendarMonth(new Date(year, month + 1, 1))}
+                        className="p-1.5 rounded-lg hover:bg-[#F8F9F5] text-[#111215] cursor-pointer"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-y-1 text-center mb-1">
+                      {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((wd) => (
+                        <span key={wd} className="text-[10px] font-bold text-[#73766C] py-1">
+                          {wd}
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-7 gap-y-1 text-center">
+                      {cells.map((day, idx) => {
+                        if (!day) return <div key={`empty-${idx}`} />;
+                        const iso = toIso(day);
+                        const isStart = customDateStart === iso;
+                        const isEnd = customDateEnd === iso;
+                        const inRange = Boolean(customDateStart && customDateEnd && iso > customDateStart && iso < customDateEnd);
+
+                        return (
+                          <button
+                            key={iso}
+                            type="button"
+                            onClick={() => handleDayClick(iso)}
+                            className={`h-8 w-full text-xs flex items-center justify-center transition-colors cursor-pointer ${
+                              isStart || isEnd
+                                ? 'bg-blue-600 text-white font-bold rounded-full shadow-xs'
+                                : inRange
+                                ? 'bg-blue-100 text-blue-900 font-semibold'
+                                : 'text-[#111215] hover:bg-[#F8F9F5] rounded-full'
+                            }`}
+                          >
+                            {day}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-3 pt-2.5 border-t border-[#E4E7DC] flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[#575A51] truncate">
+                        {customDateStart
+                          ? `${customDateStart}${customDateEnd ? ` to ${customDateEnd}` : ' (select end)'}`
+                          : 'Click start & end dates'}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomDateStart('');
+                            setCustomDateEnd('');
+                            setDatePostedFilter('all');
+                          }}
+                          className="px-2 py-1 rounded-lg text-[11px] font-semibold text-[#575A51] hover:bg-[#F8F9F5] cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowDatePickerPopover(false)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-600 text-white hover:bg-blue-700 cursor-pointer"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -2557,8 +2915,145 @@ const RecruiterAllJobs: React.FC = () => {
             </div>
           </div>
         ) : (
+          <>
+          {viewMode === 'table' ? (
+            <div className="rounded-3xl border border-[#E4E7DC] bg-white overflow-hidden shadow-xs">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#E4E7DC] bg-[#F8F9F5]">
+                      <th className="whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Job Role</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Dept &amp; Type</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Location &amp; Exp</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Salary</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Candidates</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Status</th>
+                      <th className="whitespace-nowrap px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E4E7DC]">
+                    {paginatedJobs.map((job) => {
+                      const isJobActive = isJobStatusActive(job);
+                      const invitedCount = job.candidateEmails?.length || 0;
+                      const appliedCount = getAppliedCount(job);
+
+                      return (
+                        <tr
+                          key={job.id}
+                          onClick={() => navigate(`/recruiter/interview/${job.id}/overview`)}
+                          className="hover:bg-[#F8F9F5]/70 transition-colors cursor-pointer"
+                        >
+                          <td className="px-4 py-3.5 min-w-[200px]">
+                            <div className="flex items-center gap-2">
+                              {job.jobNo && (
+                                <span className="font-mono text-[#111215] font-bold bg-[#D4F82C] px-2 py-0.5 rounded-full text-[10px] shrink-0">
+                                  #{job.jobNo}
+                                </span>
+                              )}
+                              <span className="font-bold text-xs sm:text-sm text-[#111215] truncate max-w-[220px]" title={job.title}>
+                                {job.title}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-xs text-[#575A51] whitespace-nowrap">
+                            <div className="font-medium text-[#111215] max-w-[160px] truncate">{job.category || job.department || 'General'}</div>
+                            <div className="text-[11px] text-[#73766C]">{job.employmentType || 'Full-time'}</div>
+                          </td>
+                          <td className="px-4 py-3.5 text-xs text-[#575A51] whitespace-nowrap">
+                            <div className="font-medium text-[#111215] max-w-[140px] truncate">{job.location || 'Remote'}</div>
+                            <div className="text-[11px] text-[#73766C]">Exp: {formatExperienceDisplay(job.experience)}</div>
+                          </td>
+                          <td className="px-4 py-3.5 text-xs font-medium text-[#111215] whitespace-nowrap">
+                            {job.salary || job.salaryRange || 'Not specified'}
+                          </td>
+                          <td className="px-4 py-3.5 text-xs whitespace-nowrap">
+                            <div className="font-semibold text-[#111215]">{appliedCount} applied</div>
+                            <div className="text-[11px] text-[#73766C]">{invitedCount} invited</div>
+                          </td>
+                          <td className="px-4 py-3.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={isJobActive}
+                                onClick={(e) => handleToggleJobStatus(job, e)}
+                                disabled={togglingJobId === job.id}
+                                style={{ backgroundColor: isJobActive ? '#059669' : '#D5D9CC' }}
+                                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                                  togglingJobId === job.id ? 'opacity-60 cursor-not-allowed' : ''
+                                }`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                                    isJobActive ? 'translate-x-4' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                              <span className={`text-[11px] font-bold ${isJobActive ? 'text-emerald-700' : 'text-red-600'}`}>
+                                {isJobActive ? 'Active' : 'Inactive'}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setInvitingJob(job);
+                                }}
+                                className="inline-flex h-7 items-center gap-1 rounded-full bg-[#111215] px-2.5 text-[11px] font-semibold !text-white hover:bg-[#202227] cursor-pointer"
+                              >
+                                <UserPlus className="w-3 h-3 text-[#D4F82C]" />
+                                <span>Invite</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigate(`/recruiter/interview/${job.id}/responses`);
+                                }}
+                                className="inline-flex h-7 items-center gap-1 rounded-full border border-[#E4E7DC] bg-white px-2.5 text-[11px] font-semibold text-[#111215] hover:bg-[#F8F9F5] cursor-pointer"
+                              >
+                                <FileText className="w-3 h-3" />
+                                <span>Responses</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingJobId(job.id);
+                                }}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5] cursor-pointer"
+                                title="Edit job"
+                              >
+                                <Edit className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDeleteJob(job, e)}
+                                disabled={deletingJobId === job.id}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 cursor-pointer disabled:opacity-50"
+                                title="Delete job"
+                              >
+                                {deletingJobId === job.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3 h-3" />
+                                )}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filteredJobs.map((job) => {
+            {paginatedJobs.map((job) => {
               const skillsList = formatSkillsList(job.skills);
               const isJobActive = isJobStatusActive(job);
               const isExpired = !isJobActive;
@@ -2578,24 +3073,30 @@ const RecruiterAllJobs: React.FC = () => {
                         {job.category || job.department || 'General'}
                       </span>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div
+                        className="flex items-center gap-2 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span className={`text-[11px] font-bold ${isJobActive ? 'text-emerald-700' : 'text-red-600'}`}>
+                          {isJobActive ? 'Active' : 'Inactive'}
+                        </span>
                         <button
                           type="button"
+                          role="switch"
+                          aria-checked={isJobActive}
                           onClick={(e) => handleToggleJobStatus(job, e)}
                           disabled={togglingJobId === job.id}
                           title={isJobActive ? "Click to Deactivate job" : "Click to Activate job"}
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-xs transition-all duration-150 cursor-pointer ${
-                            isExpired
-                              ? "border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
-                              : "border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                          } ${togglingJobId === job.id ? "opacity-60 cursor-not-allowed" : ""}`}
+                          style={{ backgroundColor: isJobActive ? '#059669' : '#D5D9CC' }}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none ${
+                            togglingJobId === job.id ? 'opacity-60 cursor-not-allowed' : ''
+                          }`}
                         >
-                          {togglingJobId === job.id ? (
-                            <Loader2 className="h-2.5 w-2.5 animate-spin text-current" />
-                          ) : (
-                            <span className={`h-1.5 w-1.5 rounded-full ${isJobActive ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-                          )}
-                          <span>{isJobActive ? 'Active' : 'Inactive'}</span>
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                              isJobActive ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
                         </button>
                       </div>
                     </div>
@@ -2730,6 +3231,62 @@ const RecruiterAllJobs: React.FC = () => {
               );
             })}
           </div>
+          )}
+
+          {/* Pagination & Older Jobs Footer */}
+          <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-3 rounded-2xl border border-[#E4E7DC] bg-white px-4 py-3 shadow-2xs">
+            <div className="text-xs text-[#575A51] font-medium">
+              Showing <span className="font-bold text-[#111215]">{(currentPage - 1) * JOBS_PER_PAGE + 1}</span>–
+              <span className="font-bold text-[#111215]">{Math.min(currentPage * JOBS_PER_PAGE, filteredJobs.length)}</span> of{' '}
+              <span className="font-bold text-[#111215]">{filteredJobs.length}</span> jobs
+              {!loadOlderJobs && datePostedFilter === 'last_30_days' && (
+                <span className="ml-1.5 text-[11px] text-[#73766C]">(Last 30 Days)</span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!loadOlderJobs && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoadOlderJobs(true);
+                    setDatePostedFilter('all');
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-3.5 text-xs font-semibold text-[#111215] hover:bg-[#E4E7DC]/60 transition-colors cursor-pointer"
+                >
+                  <Clock className="w-3.5 h-3.5 text-[#575A51]" />
+                  <span>View Older Jobs (&gt; 30 Days)</span>
+                </button>
+              )}
+
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex h-8 items-center gap-1 rounded-full border border-[#E4E7DC] bg-white px-3 text-xs font-semibold text-[#111215] hover:bg-[#F8F9F5] disabled:opacity-40 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>Prev</span>
+                  </button>
+                  <span className="px-2 text-xs font-bold text-[#111215] tabular-nums">
+                    {currentPage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex h-8 items-center gap-1 rounded-full border border-[#E4E7DC] bg-white px-3 text-xs font-semibold text-[#111215] hover:bg-[#F8F9F5] disabled:opacity-40 cursor-pointer"
+                  >
+                    <span>Next</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          </>
         )}
       </div>
 
@@ -2827,28 +3384,73 @@ const RecruiterAllJobs: React.FC = () => {
                         : `${window.location.origin}/candidate?job=${invitingJob.id}`}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const link = isAiVideoInterview
-                        ? `${window.location.origin}/interview/video/${invitingJob.id}`
-                        : `${window.location.origin}/candidate?job=${invitingJob.id}`;
-                      handleCopyLink(link);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#111215] text-white hover:bg-[#202227] text-xs font-bold shrink-0 transition-all cursor-pointer shadow-xs active:scale-95"
-                  >
-                    {copiedLink ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[#D4F82C]" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy Link</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const link = isAiVideoInterview
+                          ? `${window.location.origin}/interview/video/${invitingJob.id}`
+                          : `${window.location.origin}/candidate?job=${invitingJob.id}`;
+                        handleCopyLink(link);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#111215] text-white hover:bg-[#202227] text-xs font-bold shrink-0 transition-all cursor-pointer shadow-xs active:scale-95"
+                    >
+                      {copiedLink ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#D4F82C]" />
+                          <span>Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy Link</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const link = isAiVideoInterview
+                          ? `${window.location.origin}/interview/video/${invitingJob.id}`
+                          : `${window.location.origin}/candidate?job=${invitingJob.id}`;
+                        const msg = buildWhatsAppGroupJobMessage(invitingJob, link);
+                        navigator.clipboard.writeText(msg);
+                        setCopiedWhatsAppMsg(true);
+                        setTimeout(() => setCopiedWhatsAppMsg(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-[#111215] border border-[#D5D9CC] hover:bg-[#F8F9F5] text-xs font-bold shrink-0 transition-all cursor-pointer shadow-2xs active:scale-95"
+                      title="Copy full JD (without company name) & apply link for WhatsApp group"
+                    >
+                      {copiedWhatsAppMsg ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>Copied Msg!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Clipboard className="w-3.5 h-3.5" />
+                          <span>Copy Msg</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const link = isAiVideoInterview
+                          ? `${window.location.origin}/interview/video/${invitingJob.id}`
+                          : `${window.location.origin}/candidate?job=${invitingJob.id}`;
+                        const msg = buildWhatsAppGroupJobMessage(invitingJob, link);
+                        window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-bold shrink-0 transition-all cursor-pointer shadow-xs active:scale-95"
+                      title="Share JD (without company name) & apply link on WhatsApp"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>WhatsApp Share</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* If ATS Quick Apply selected: Show Quick Apply Screener Questions Configurator */}
@@ -2860,19 +3462,51 @@ const RecruiterAllJobs: React.FC = () => {
                           <CheckCircle2 className="w-3.5 h-3.5" />
                         </div>
                         <div>
-                          <span className="font-black text-xs text-[#111215] flex items-center gap-1.5">
+                          <span className="font-black text-xs text-[#111215] flex items-center gap-1.5 flex-wrap">
                             <span>Quick Apply Screener Questions</span>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#111215] text-[#D4F82C]">
-                              {jobScreeningQuestions.filter(q => q.enabled !== false).length} of {jobScreeningQuestions.length} Active
-                            </span>
+                            {enableScreenerQuestions ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#111215] text-[#D4F82C]">
+                                {jobScreeningQuestions.filter(q => q.enabled !== false).length} of {jobScreeningQuestions.length} Active
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E4E7DC] text-[#575A51]">
+                                Off — Direct Apply
+                              </span>
+                            )}
                           </span>
                           <p className="text-[11px] text-[#575A51]">
-                            Check questions to include. Only checked questions will be asked to candidates.
+                            {enableScreenerQuestions
+                              ? 'Check questions to include. Only checked questions will be asked to candidates.'
+                              : 'Turn on to ask pre-screening questions when candidates apply.'}
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold text-[#575A51]">
+                          {enableScreenerQuestions ? 'Enabled' : 'Disabled'}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={enableScreenerQuestions}
+                          onClick={handleToggleEnableScreenerQuestions}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            enableScreenerQuestions ? 'bg-[#111215]' : 'bg-[#D5D9CC]'
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                              enableScreenerQuestions ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {enableScreenerQuestions && (
+                      <>
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1">
                         <button
                           type="button"
                           onClick={() => setShowScreenerConfig(prev => !prev)}
@@ -2914,7 +3548,6 @@ const RecruiterAllJobs: React.FC = () => {
                           <span>Add Question</span>
                         </button>
                       </div>
-                    </div>
 
                     {showScreenerConfig && (
                       <>
@@ -3123,6 +3756,8 @@ const RecruiterAllJobs: React.FC = () => {
                         );
                       })}
                     </div>
+                  </>
+                )}
                   </>
                 )}
               </div>

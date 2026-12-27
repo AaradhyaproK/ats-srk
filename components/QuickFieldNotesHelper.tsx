@@ -34,8 +34,8 @@ export const CANDIDATE_QUICK_FIELDS: QuickFieldDef[] = [
   { key: 'reference2Name', label: 'Reference 2 Name', aliases: ['ref2', 'reference 2'], placeholder: 'Reference 2 full name' },
   { key: 'reference2Mobile', label: 'Reference 2 Mobile No.', aliases: ['ref2 mobile', 'reference 2 mobile'], placeholder: 'Reference 2 phone', inputType: 'tel' },
   { key: 'referenceGivenBy', label: 'Reference Given By', aliases: ['reference given', 'referred by', 'given by', 'source', 'ref by'], placeholder: 'Who referred the candidate' },
-  { key: 'registrationAmount', label: 'Registration Amount', aliases: ['registration amount', 'reg amount', 'amount', 'fee', 'fees', 'paid'], placeholder: 'E.g. 500' },
-  { key: 'paymentMode', label: 'Mode of Payment', aliases: ['payment mode', 'mode of payment', 'payment', 'upi', 'cash', 'gpay', 'phonepe'], placeholder: 'Cash / UPI / Card / Bank Transfer' },
+  { key: 'registrationAmount', label: 'Registration Amount', aliases: ['registration amount', 'reg amount', 'amount', 'fee', 'fees', 'paid', 'registration'], placeholder: 'E.g. 500' },
+  { key: 'paymentMode', label: 'Mode of Payment', aliases: ['payment mode', 'mode of payment', 'payment', 'mode', 'upi', 'cash', 'gpay', 'phonepe'], placeholder: 'Cash / UPI / Card / Bank Transfer' },
   { key: 'department', label: 'Department', aliases: ['department', 'dept'], placeholder: 'Department' },
   { key: 'sector', label: 'Sector / Industry', aliases: ['sector', 'industry', 'domain'], placeholder: 'Sector' },
   { key: 'employmentType', label: 'Employment Type', aliases: ['employment', 'full-time', 'part-time'], placeholder: 'Full-time / Part-time' },
@@ -63,6 +63,14 @@ export const QuickFieldNotesHelper: React.FC<QuickFieldNotesHelperProps> = ({
   const [justApplied, setJustApplied] = useState<string | null>(null);
   const valueInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const quickPresetFields = useMemo(
+    () =>
+      ['phone', 'reference1Mobile', 'reference2Mobile', 'registrationAmount', 'paymentMode', 'whatsappNo']
+        .map((k) => CANDIDATE_QUICK_FIELDS.find((f) => f.key === k))
+        .filter((f): f is QuickFieldDef => Boolean(f)),
+    []
+  );
 
   const matchingFields = useMemo(() => {
     const q = fieldQuery.trim().toLowerCase();
@@ -217,29 +225,31 @@ export const QuickFieldNotesHelper: React.FC<QuickFieldNotesHelperProps> = ({
               <button
                 type="button"
                 onClick={commitQuickFieldValue}
-                style={{ backgroundColor: '#111215', color: '#FFFFFF' }}
+                style={{ backgroundColor: '#D4F82C', color: '#111215', border: '1px solid #8FB305' }}
                 className="inline-flex h-9 items-center gap-1 rounded-lg px-3 text-xs font-bold cursor-pointer shrink-0 shadow-2xs"
               >
-                <CornerDownLeft className="w-3 h-3 text-[#D4F82C]" />
-                <span>Apply</span>
+                <CornerDownLeft className="w-3 h-3" style={{ color: '#111215' }} />
+                <span style={{ color: '#111215' }}>Apply</span>
               </button>
             </div>
           )}
         </div>
 
-        {/* Autocomplete Field Recommendations */}
-        {!selectedField && matchingFields.length > 0 && (
+        {/* Autocomplete Field Recommendations (always high-contrast dark text) */}
+        {!selectedField && (matchingFields.length > 0 || !fieldQuery.trim()) && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="text-[11px] font-bold text-[#575A51]">Select field:</span>
-            {matchingFields.map((f) => (
+            <span className="text-[11px] font-bold" style={{ color: '#575A51' }}>
+              {matchingFields.length > 0 ? 'Select field:' : 'Quick fields:'}
+            </span>
+            {(matchingFields.length > 0 ? matchingFields : quickPresetFields).map((f) => (
               <button
                 key={f.key}
                 type="button"
                 onClick={() => selectQuickField(f)}
-                style={{ backgroundColor: '#111215', color: '#D4F82C' }}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-opacity hover:opacity-90 cursor-pointer shadow-2xs"
+                style={{ backgroundColor: '#FFFFFF', color: '#111215', border: '1px solid #D5D9CC' }}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-[#D4F82C]/40 cursor-pointer shadow-2xs"
               >
-                <span>{f.label}</span>
+                <span style={{ color: '#111215' }}>{f.label}</span>
               </button>
             ))}
           </div>
@@ -252,22 +262,23 @@ export const QuickFieldNotesHelper: React.FC<QuickFieldNotesHelperProps> = ({
         value={notesValue}
         onChange={(e) => onNotesChange(e.target.value)}
         placeholder={placeholder || 'Type notes or Field: Value lines (e.g. WhatsApp No.: 9876543210)...'}
+        style={{ color: '#111215' }}
         className="w-full min-w-0 box-border rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] p-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none transition-colors"
       />
 
       {/* Inline suggestions while typing directly in textarea */}
       {textareaSuggestions.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-bold text-[#575A51]">Insert field:</span>
+          <span className="text-[11px] font-bold" style={{ color: '#575A51' }}>Insert field:</span>
           {textareaSuggestions.map((f) => (
             <button
               key={f.key}
               type="button"
               onClick={() => insertFieldIntoNotesLine(f)}
-              style={{ backgroundColor: '#111215', color: '#D4F82C' }}
-              className="inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-bold transition-opacity hover:opacity-90 cursor-pointer"
+              style={{ backgroundColor: '#FFFFFF', color: '#111215', border: '1px solid #D5D9CC' }}
+              className="inline-flex items-center rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors hover:bg-[#D4F82C]/40 cursor-pointer"
             >
-              {f.label}:
+              <span style={{ color: '#111215' }}>{f.label}:</span>
             </button>
           ))}
         </div>

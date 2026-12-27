@@ -618,6 +618,8 @@ const ResumeDump: React.FC = () => {
   const [educationRecSearch, setEducationRecSearch] = useState<string>('');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<string>('all');
+  const [salaryFilter, setSalaryFilter] = useState<string>('all');
+  const [salaryTypeFilter, setSalaryTypeFilter] = useState<string>('all');
   const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
   const [skillsPanelCandidate, setSkillsPanelCandidate] = useState<ResumeDumpCandidate | null>(null);
   const [skillsPanelTab, setSkillsPanelTab] = useState<'profile'>('profile');
@@ -1398,6 +1400,18 @@ const ResumeDump: React.FC = () => {
           if (dateFilter === '30d' && diffDays > 30) return false;
           if (dateFilter === '90d' && diffDays > 90) return false;
         }
+      }
+
+      if (salaryFilter !== 'all' || salaryTypeFilter !== 'all') {
+        const prof = (candidate as any).profile || {};
+        const monthly = Number((candidate as any).expectedSalaryMonthly || prof.expectedSalaryMonthly || (candidate as any).currentSalaryMonthly || prof.currentSalaryMonthly || 0);
+        const salType = String((candidate as any).expectedSalaryType || prof.expectedSalaryType || (candidate as any).currentSalaryType || prof.currentSalaryType || '');
+        if (salaryTypeFilter !== 'all' && salType.toLowerCase() !== salaryTypeFilter.toLowerCase()) return false;
+        if (salaryFilter === '<=15000' && (monthly <= 0 || monthly > 15000)) return false;
+        if (salaryFilter === '<=25000' && (monthly <= 0 || monthly > 25000)) return false;
+        if (salaryFilter === '<=40000' && (monthly <= 0 || monthly > 40000)) return false;
+        if (salaryFilter === '<=60000' && (monthly <= 0 || monthly > 60000)) return false;
+        if (salaryFilter === '60000+' && monthly < 60000) return false;
       }
 
       // --- MANUAL FILTERS (Only applicable when NO job role is selected) ---
@@ -2759,6 +2773,35 @@ const ResumeDump: React.FC = () => {
                 <option value="upload">Direct Upload</option>
                 <option value="interview">Interview Creation</option>
                 <option value="manual">Manual Entry</option>
+              </select>
+            </div>
+
+            {/* Expected Monthly Salary Filter */}
+            <div className="flex items-center gap-1 shrink-0">
+              <select
+                value={salaryFilter}
+                onChange={(e) => setSalaryFilter(e.target.value)}
+                className="geist-caption h-8 rounded-[6px] border border-gray-300 dark:border-white/[0.11] bg-white dark:bg-[#111] px-2.5 text-xs text-slate-800 dark:text-white outline-none focus:border-black dark:focus:border-white/30 cursor-pointer max-w-[175px]"
+              >
+                <option value="all">Salary: All</option>
+                <option value="<=15000">Up to ₹15,000 / mo</option>
+                <option value="<=25000">Up to ₹25,000 / mo</option>
+                <option value="<=40000">Up to ₹40,000 / mo</option>
+                <option value="<=60000">Up to ₹60,000 / mo</option>
+                <option value="60000+">₹60,000+ / mo</option>
+              </select>
+            </div>
+
+            {/* Salary Type Filter (CTC / In-Hand) */}
+            <div className="flex items-center gap-1 shrink-0">
+              <select
+                value={salaryTypeFilter}
+                onChange={(e) => setSalaryTypeFilter(e.target.value)}
+                className="geist-caption h-8 rounded-[6px] border border-gray-300 dark:border-white/[0.11] bg-white dark:bg-[#111] px-2.5 text-xs text-slate-800 dark:text-white outline-none focus:border-black dark:focus:border-white/30 cursor-pointer max-w-[145px]"
+              >
+                <option value="all">Pay Type: All</option>
+                <option value="In-Hand">In-Hand</option>
+                <option value="CTC">CTC</option>
               </select>
             </div>
 

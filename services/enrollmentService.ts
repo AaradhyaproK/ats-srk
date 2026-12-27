@@ -19,24 +19,54 @@ const randomCode = (length: number, charset = ENROLLMENT_CHARS): string => {
 };
 
 /**
- * Generates a unique Enrollment Number (e.g. SRK26-A7K9M2) verified against Firestore.
+ * Generates a unique Enrollment Number in DDMMYY-NN format (e.g. 271226-01)
+ * verified against Firestore.
  */
 export const generateUniqueEnrollmentNumber = async (): Promise<string> => {
-  const yearPrefix = String(new Date().getFullYear()).slice(-2);
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const candidateCode = `SRK${yearPrefix}-${randomCode(6)}`;
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yy = String(now.getFullYear()).slice(-2);
+  const datePrefix = `${dd}${mm}${yy}`;
+
+  let nextSeq = 1;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'resumeDumpCandidates'),
+        where('enrollmentNumber', '>=', `${datePrefix}-00`),
+        where('enrollmentNumber', '<=', `${datePrefix}-9999`),
+        limit(200)
+      )
+    );
+    snap.docs.forEach((d) => {
+      const val = String(d.data()?.enrollmentNumber || '').trim();
+      const match = val.match(new RegExp(`^${datePrefix}-(\\d+)$`));
+      if (match && match[1]) {
+        const num = parseInt(match[1], 10);
+        if (Number.isFinite(num) && num >= nextSeq) {
+          nextSeq = num + 1;
+        }
+      }
+    });
+  } catch {
+    // Fallback to sequence 01 if query fails
+  }
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidateCode = `${datePrefix}-${String(nextSeq + attempt).padStart(2, '0')}`;
     try {
-      const snap = await getDocs(
+      const check = await getDocs(
         query(collection(db, 'resumeDumpCandidates'), where('enrollmentNumber', '==', candidateCode), limit(1))
       );
-      if (snap.empty) {
+      if (check.empty) {
         return candidateCode;
       }
     } catch {
       return candidateCode;
     }
   }
-  return `SRK${yearPrefix}-${randomCode(6)}${Date.now().toString().slice(-2)}`;
+  return `${datePrefix}-${String(nextSeq).padStart(2, '0')}`;
 };
 
 export const generateSignatureToken = (): string => {
@@ -342,86 +372,267 @@ export const generateCompressedEnrollmentPdf = (
  */
 export const generateRegistrationReceiptPdf = (candidate: Record<string, any>): Blob => {
   const doc = new jsPDF({
-    orientation: 'portrait',
+    orientation: 'landscape',
     unit: 'mm',
     format: 'a5',
     compress: true,
   });
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 12;
-  const contentWidth = pageWidth - margin * 2;
-  let y = 14;
+  const pageWidth = doc.internal.pageSize.getWidth(); // 210mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 148mm
+  const margin = 10;
+  const boxWidth = pageWidth - margin * 2;
+  const boxHeight = pageHeight - margin * 2;
 
-  // Header
+  // Outer Receipt Frame
+  doc.setDrawColor(17, 18, 21);
+  doc.setLineWidth(0.5);
+  doc.rect(margin, margin, boxWidth, boxHeight);
+
+  // Top "RECEIPT" Pill Badge
+  const badgeW = 30;
+  const badgeH = 6.5;
+  const badgeX = (pageWidth - badgeW) / 2;
   doc.setFillColor(17, 18, 21);
-  doc.rect(margin, y - 5, contentWidth, 20, 'F');
-  doc.setTextColor(212, 248, 44);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.text('SRK Training Centre & Job Placement', pageWidth / 2, y + 2, { align: 'center' });
+  doc.roundedRect(badgeX, margin + 2, badgeW, badgeH, 1.5, 1.5, 'F');
   doc.setTextColor(255, 255, 255);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.text('SRK Multiservices • REGISTRATION RECEIPT', pageWidth / 2, y + 9, { align: 'center' });
-  y += 22;
+  doc.text('RECEIPT', pageWidth / 2, margin + 6.4, { align: 'center' });
+
+  // Brand Mark ("SRK") on Left
+  doc.setTextColor(17, 18, 21);
+  doc.setFont('times', 'bold');
+  doc.setFontSize(25);
+  doc.text('SRK', margin + 17, margin + 20, { align: 'center' });
+
+  // Company Title & Address Block (properly centered to the right of SRK mark)
+  const headerCenterX = margin + 32 + (boxWidth - 34) / 2;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(17);
+  doc.text('SRK Placement & Multiservices', headerCenterX, margin + 15.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(40, 42, 46);
+  doc.text(
+    'Add.: 609, 6th floor, Vraj Capital, above Bank of India, Near GP sweets, Pathardi Phata, Nashik - 422 010',
+    headerCenterX,
+    margin + 20.5,
+    { align: 'center' }
+  );
+  doc.text(
+    'Mob.: 9767796660, 9604967666, 9604301646',
+    headerCenterX,
+    margin + 24.5,
+    { align: 'center' }
+  );
+  doc.text(
+    'Email : resume@srkmultiservices.com, srkmultiservices2021@gmail.com',
+    headerCenterX,
+    margin + 28.5,
+    { align: 'center' }
+  );
+
+  // Header Divider
+  let y = margin + 32;
+  doc.setDrawColor(17, 18, 21);
+  doc.setLineWidth(0.45);
+  doc.line(margin, y, pageWidth - margin, y);
+
+  // Helper to draw underlined field with single-line auto-fitted value
+  const drawFieldLine = (
+    label: string,
+    value: string,
+    xStart: number,
+    xEnd: number,
+    lineY: number,
+    labelOffset?: number
+  ) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(17, 18, 21);
+    doc.text(label, xStart, lineY);
+    const lblW = labelOffset ?? doc.getTextWidth(label) + 2;
+    const valStart = xStart + lblW;
+    doc.setDrawColor(60, 62, 66);
+    doc.setLineWidth(0.3);
+    doc.line(valStart, lineY + 1.2, xEnd, lineY + 1.2);
+    if (value) {
+      const maxW = Math.max(10, xEnd - valStart - 3);
+      let fontSize = 9.5;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(fontSize);
+      while (fontSize > 7.2 && doc.getTextWidth(value) > maxW) {
+        fontSize -= 0.4;
+        doc.setFontSize(fontSize);
+      }
+      let displayVal = value;
+      if (doc.getTextWidth(displayVal) > maxW) {
+        while (displayVal.length > 3 && doc.getTextWidth(`${displayVal}...`) > maxW) {
+          displayVal = displayVal.slice(0, -1);
+        }
+        displayVal = `${displayVal.trimEnd()}...`;
+      }
+      doc.text(displayVal, valStart + 1.5, lineY - 0.3);
+    }
+  };
 
   const receiptNo = candidate.enrollmentNumber
-    ? `REC-${String(candidate.enrollmentNumber).replace(/[^A-Z0-9-]/gi, '')}`
-    : `REC-${String(candidate.id || '0001').slice(-6).toUpperCase()}`;
+    ? String(candidate.enrollmentNumber)
+    : `SRK-${String(candidate.id || '0001').slice(-6).toUpperCase()}`;
 
-  const dateVal = candidate.enrollmentSignedAtIso || candidate.createdAt?.toDate?.()?.toISOString?.() || new Date().toISOString();
+  const dateVal =
+    candidate.enrollmentSignedAtIso ||
+    candidate.createdAt?.toDate?.()?.toISOString?.() ||
+    new Date().toISOString();
   const formattedDate = new Date(dateVal).toLocaleDateString('en-IN', {
     day: '2-digit',
-    month: 'short',
+    month: '2-digit',
     year: 'numeric',
   });
 
+  // Row 1: No. & Date
+  y += 8.5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(17, 18, 21);
+  doc.text(`No.: ${receiptNo}`, margin + 6, y);
+  doc.text(`Date : ${formattedDate}`, pageWidth - margin - 6, y, { align: 'right' });
+
+  // Row 2: Candidate Name
+  y += 9.5;
+  drawFieldLine('Candidate Name:', String(candidate.name || ''), margin + 6, pageWidth - margin - 6, y);
+
+  // Row 3: Mobile & Job Role
+  y += 9.5;
+  const midX = pageWidth / 2 + 4;
+  drawFieldLine('Mobile.', String(candidate.phone || ''), margin + 6, midX - 4, y);
+  drawFieldLine(
+    'Job Role.',
+    String(candidate.currentTitle || candidate.designation || candidate.jobRole || ''),
+    midX,
+    pageWidth - margin - 6,
+    y
+  );
+
+  // Row 4: Qualification & Exp.
+  y += 9.5;
+  const expText =
+    candidate.totalExperienceYears !== undefined && candidate.totalExperienceYears !== null && candidate.totalExperienceYears !== ''
+      ? `${candidate.totalExperienceYears} Yrs`
+      : String(candidate.experience || '');
+  drawFieldLine(
+    'Qualification',
+    String(candidate.highestEducation || candidate.qualification || ''),
+    margin + 6,
+    midX - 4,
+    y
+  );
+  drawFieldLine('Exp.', expText, midX, pageWidth - margin - 6, y);
+
+  // Row 5: Transaction By
+  y += 10;
+  const paymentModeRaw = String(candidate.paymentMode || 'Cash').trim();
+  const modes = ['Cash', 'Online', 'NEFT', 'Cheque', 'Other'];
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(17, 18, 21);
+  let txX = margin + 6;
+  doc.text('Transaction By:', txX, y);
+  txX += doc.getTextWidth('Transaction By: ') + 1;
+
+  modes.forEach((mode, idx) => {
+    const isMatched =
+      paymentModeRaw.toLowerCase() === mode.toLowerCase() ||
+      (mode === 'Online' && /upi|gpay|phonepe|paytm|online/i.test(paymentModeRaw)) ||
+      (mode === 'Other' && !modes.slice(0, 4).some((m) => m.toLowerCase() === paymentModeRaw.toLowerCase()) && !/upi|gpay|phonepe|paytm|online/i.test(paymentModeRaw));
+
+    doc.setFont('helvetica', isMatched ? 'bold' : 'normal');
+    const modeW = doc.getTextWidth(mode);
+    if (isMatched) {
+      doc.setFillColor(212, 248, 44);
+      doc.roundedRect(txX - 1.2, y - 3.6, modeW + 2.4, 4.8, 0.8, 0.8, 'F');
+    }
+    doc.setTextColor(17, 18, 21);
+    doc.text(mode, txX, y);
+    txX += modeW;
+    if (idx < modes.length - 1) {
+      doc.setFont('helvetica', 'normal');
+      doc.text(' / ', txX, y);
+      txX += doc.getTextWidth(' / ');
+    }
+  });
+
+  // Row 6: Payment Type
+  y += 8.5;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(17, 18, 21);
+  doc.text('Payment Type :- Enrollment Fees / Consultancy Charges', margin + 6, y);
+
+  // Bottom Left: Amount Pill Box
+  y += 5;
+  const pillX = margin + 6;
+  const pillY = y;
+  const pillW = 54;
+  const pillH = 11.5;
+  const capW = 13;
+
+  doc.setDrawColor(17, 18, 21);
+  doc.setLineWidth(0.55);
+  doc.roundedRect(pillX, pillY, pillW, pillH, 2.5, 2.5, 'S');
+  doc.setFillColor(17, 18, 21);
+  doc.roundedRect(pillX, pillY, capW, pillH, 2.5, 2.5, 'F');
+  doc.rect(pillX + capW - 2.5, pillY, 2.5, pillH, 'F');
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('Rs.', pillX + capW / 2, pillY + 7.6, { align: 'center' });
+
+  const amountText = candidate.registrationAmount
+    ? `${candidate.registrationAmount}/-`
+    : '0/-';
   doc.setTextColor(17, 18, 21);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.text(`Receipt No: ${receiptNo}`, margin + 2, y);
-  doc.text(`Date: ${formattedDate}`, pageWidth - margin - 2, y, { align: 'right' });
-  y += 7;
+  doc.setFontSize(12);
+  doc.text(amountText, pillX + capW + (pillW - capW) / 2, pillY + 7.8, { align: 'center' });
 
-  doc.setDrawColor(200, 204, 196);
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 8;
+  // Bottom Left Note
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(17, 18, 21);
+  doc.text('Note : our any charges is not refundable.', margin + 6, pillY + pillH + 7.5);
 
-  const addRow = (label: string, value: string) => {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9);
-    doc.setTextColor(90, 95, 88);
-    doc.text(label, margin + 2, y);
-    doc.setFont('helvetica', 'bold');
-    doc.setTextColor(17, 18, 21);
-    doc.text(value || '—', margin + 46, y);
-    y += 7.5;
-  };
+  // Bottom Right Signatory / Verified E-Receipt Block
+  const sigCenterX = pageWidth - margin - 38;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(17, 18, 21);
+  doc.text('SRK Placement & Multiservices', sigCenterX, pillY + 2, { align: 'center' });
 
-  addRow('Enrollment No.:', String(candidate.enrollmentNumber || 'N/A'));
-  addRow('Candidate Name:', String(candidate.name || 'Candidate'));
-  addRow('Mobile No.:', String(candidate.phone || '—'));
-  addRow('Email Address:', String(candidate.email || '—'));
-  addRow('Applied / Job Profile:', String(candidate.currentTitle || candidate.designation || '—'));
+  // Verified E-Receipt Stamp
+  const stampW = 36;
+  const stampH = 5.5;
+  doc.setDrawColor(5, 150, 105);
+  doc.setFillColor(236, 253, 245);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(sigCenterX - stampW / 2, pillY + 4, stampW, stampH, 1.2, 1.2, 'FD');
+  doc.setTextColor(5, 150, 105);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('VERIFIED E-RECEIPT', sigCenterX, pillY + 7.7, { align: 'center' });
 
-  y += 2;
-  doc.setFillColor(244, 245, 240);
-  doc.roundedRect(margin, y, contentWidth, 22, 2, 2, 'F');
-  y += 7;
-  addRow(
-    'Registration Amount:',
-    candidate.registrationAmount ? `Rs. ${candidate.registrationAmount}` : 'Rs. 0 (Free / Waived)'
-  );
-  addRow('Mode of Payment:', String(candidate.paymentMode || 'Cash'));
-  y += 6;
-
+  doc.setTextColor(87, 90, 81);
   doc.setFont('helvetica', 'italic');
-  doc.setFontSize(8);
-  doc.setTextColor(90, 95, 88);
-  doc.text('This is a computer-generated receipt created from SRK Placement database.', pageWidth / 2, y + 6, {
-    align: 'center',
-  });
+  doc.setFontSize(6.8);
+  doc.text('Computer generated e-receipt • Signature not required', sigCenterX, pillY + 13.5, { align: 'center' });
+
+  doc.setTextColor(17, 18, 21);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text('Authorised signatory', sigCenterX, pillY + pillH + 7.5, { align: 'center' });
 
   return doc.output('blob');
 };

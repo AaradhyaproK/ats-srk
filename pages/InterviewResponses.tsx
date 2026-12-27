@@ -123,79 +123,56 @@ const InterviewResponses: React.FC = () => {
   useEffect(() => {
     if (!interviewId) return;
 
-    let attemptsList: InterviewSubmission[] = [];
-    let appList: any[] = [];
-
-    const mergeSubmissions = () => {
-      const mergedMap = new Map<string, any>();
-      // 1. Attempts
-      attemptsList.forEach(att => {
-        const email = (att.candidateInfo?.email || '').toLowerCase().trim();
-        const key = email || att.id;
-        mergedMap.set(key, { ...att });
-      });
-
-      // 2. CandidateApplications
-      appList.forEach(app => {
-        const email = (app.candidateEmail || app.email || '').toLowerCase().trim();
-        const key = email || app.id;
-        const existing = mergedMap.get(key);
-        if (existing) {
-          if (!existing.screeningAnswers && app.screeningAnswers) {
-            existing.screeningAnswers = app.screeningAnswers;
-            existing.screenerPassedCount = app.screenerPassedCount;
-            existing.screenerTotalCount = app.screenerTotalCount;
-          }
-        } else {
-          mergedMap.set(key, {
-            id: app.id,
-            interviewId: app.interviewId || app.jobId || interviewId,
-            jobTitle: app.jobTitle,
-            candidateInfo: {
-              name: app.candidateName || app.name || email.split('@')[0],
-              email: email,
-              phone: app.candidatePhone || app.phone || 'N/A',
-            },
-            candidateResumeURL: app.resumeUrl || '',
-            score: typeof app.matchScore === 'number' ? `${app.matchScore}/100` : '85/100',
-            status: app.status === 'shortlisted' ? 'Shortlist' : app.status === 'rejected' ? 'Reject' : 'Hold',
-            submittedAt: app.appliedAt || app.createdAt || null,
-            screeningAnswers: app.screeningAnswers || [],
-            screenerPassedCount: app.screenerPassedCount || (Array.isArray(app.screeningAnswers) ? app.screeningAnswers.filter((a: any) => a.isPassed !== false).length : 0),
-            screenerTotalCount: app.screenerTotalCount || (Array.isArray(app.screeningAnswers) ? app.screeningAnswers.length : 0),
-            isQuickApply: true,
-          } as any);
-        }
-      });
-
-      setSubmissions(Array.from(mergedMap.values()));
-      setLoading(false);
-    };
-
-    const submissionsQuery = query(
-      collection(db, 'interviews', interviewId, 'attempts'),
-      orderBy('submittedAt', 'desc')
-    );
-
-    const unsubscribeAttempts = onSnapshot(submissionsQuery, (querySnapshot) => {
-      attemptsList = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as InterviewSubmission));
-      mergeSubmissions();
-    }, (err) => {
-      console.warn("Error fetching attempts:", err);
-      setLoading(false);
-    });
-
     const appsQ = query(
       collection(db, 'candidateApplications'),
       where('jobId', '==', interviewId)
     );
     const unsubscribeApps = onSnapshot(appsQ, (snap) => {
-      appList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      mergeSubmissions();
-    }, () => {});
+      const appList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const mapped = appList.map((app: any) => {
+        const email = (app.candidateEmail || app.email || '').toLowerCase().trim();
+        const rawStatus = String(app.status || '').toLowerCase();
+        const normalizedStatus: CandidateDecisionStatus =
+          rawStatus === 'shortlist' || rawStatus === 'shortlisted'
+            ? 'Shortlist'
+            : rawStatus === 'reject' || rawStatus === 'rejected'
+              ? 'Reject'
+              : 'Hold';
+
+        return {
+          id: app.id,
+          interviewId: app.interviewId || app.jobId || interviewId,
+          jobTitle: app.jobTitle,
+          candidateInfo: {
+            name: app.candidateName || app.name || email.split('@')[0],
+            email,
+            phone: app.candidatePhone || app.phone || 'N/A',
+          },
+          candidateResumeURL: app.resumeUrl || '',
+          score: typeof app.matchScore === 'number' ? `${app.matchScore}/100` : '85/100',
+          status: normalizedStatus,
+          submittedAt: app.appliedAt || app.createdAt || null,
+          screeningAnswers: app.screeningAnswers || [],
+          screenerPassedCount: app.screenerPassedCount || (Array.isArray(app.screeningAnswers) ? app.screeningAnswers.filter((a: any) => a.isPassed !== false).length : 0),
+          screenerTotalCount: app.screenerTotalCount || (Array.isArray(app.screeningAnswers) ? app.screeningAnswers.length : 0),
+          isQuickApply: true,
+        } as any;
+      });
+
+      mapped.sort((a, b) => {
+        const ta = a.submittedAt?.toMillis ? a.submittedAt.toMillis() : (a.submittedAt?.seconds ? a.submittedAt.seconds * 1000 : 0);
+        const tb = b.submittedAt?.toMillis ? b.submittedAt.toMillis() : (b.submittedAt?.seconds ? b.submittedAt.seconds * 1000 : 0);
+        return tb - ta;
+      });
+
+      setSubmissions(mapped);
+      setLoading(false);
+    }, (err) => {
+      console.warn('Error fetching candidateApplications:', err);
+      setLoading(false);
+    });
 
     return () => {
-      unsubscribeAttempts();
       unsubscribeApps();
     };
   }, [interviewId]);
@@ -391,17 +368,28 @@ const InterviewResponses: React.FC = () => {
   const handleStatusChange = async (submissionId: string, newStatus: CandidateDecisionStatus) => {
     if (!interviewId) return;
     try {
-      const submissionRef = doc(db, 'interviews', interviewId, 'attempts', submissionId);
-      await runTransaction(db, async (transaction) => {
-        const submissionSnapshot = await transaction.get(submissionRef);
-        if (!submissionSnapshot.exists()) throw new Error('Candidate response no longer exists.');
-
-        if (submissionSnapshot.data().status === 'Shortlist' && newStatus !== 'Shortlist') {
+      const appRef = doc(db, 'candidateApplications', submissionId);
+      const appSnap = await getDoc(appRef);
+      if (appSnap.exists()) {
+        const currentRaw = String(appSnap.data().status || '').toLowerCase();
+        if ((currentRaw === 'shortlist' || currentRaw === 'shortlisted') && newStatus !== 'Shortlist') {
           throw new Error('A shortlisted candidate is permanent and cannot be changed.');
         }
+        const mappedStatus = newStatus === 'Shortlist' ? 'shortlisted' : newStatus === 'Reject' ? 'rejected' : 'pending';
+        await updateDoc(appRef, { status: mappedStatus });
+      } else {
+        const submissionRef = doc(db, 'interviews', interviewId, 'attempts', submissionId);
+        await runTransaction(db, async (transaction) => {
+          const submissionSnapshot = await transaction.get(submissionRef);
+          if (!submissionSnapshot.exists()) throw new Error('Candidate response no longer exists.');
 
-        transaction.update(submissionRef, { status: newStatus });
-      });
+          if (submissionSnapshot.data().status === 'Shortlist' && newStatus !== 'Shortlist') {
+            throw new Error('A shortlisted candidate is permanent and cannot be changed.');
+          }
+
+          transaction.update(submissionRef, { status: newStatus });
+        });
+      }
 
       messageBox.showSuccess(
         newStatus === 'Shortlist'
@@ -423,11 +411,12 @@ const InterviewResponses: React.FC = () => {
     if (!interviewId) return;
     const candidateName = submission.candidateInfo?.name || submission.candidateInfo?.email || 'this candidate';
     messageBox.showConfirm(
-      `Are you sure you want to delete the interview response for "${candidateName}"? This action cannot be undone.`,
+      `Are you sure you want to delete the response for "${candidateName}"? This action cannot be undone.`,
       async () => {
         try {
           await Promise.all([
-            deleteDoc(doc(db, 'interviews', interviewId, 'attempts', submission.id)),
+            deleteDoc(doc(db, 'candidateApplications', submission.id)).catch(() => {}),
+            deleteDoc(doc(db, 'interviews', interviewId, 'attempts', submission.id)).catch(() => {}),
             deleteDoc(doc(db, 'candidateResponses', submission.id)).catch(() => {})
           ]);
           setSelectedSubmissions(prev => prev.filter(id => id !== submission.id));
@@ -842,23 +831,29 @@ const InterviewResponses: React.FC = () => {
         </section>
       )}
 
-      {/* Screener Answers Modal */}
+      {/* Screener Answers Modal (Day Mode UI) */}
       {selectedScreenerModalCandidate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-white/[0.15] bg-[#0c0d10] p-6 shadow-2xl text-white space-y-5">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          onClick={() => setSelectedScreenerModalCandidate(null)}
+        >
+          <div
+            className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-3xl border border-[#E4E7DC] bg-white p-6 shadow-2xl text-[#111215] space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#E4E7DC] pb-4">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/30 flex items-center justify-center font-black">
+                <div className="w-10 h-10 rounded-xl bg-[#D4F82C]/30 text-[#111215] border border-[#8FB305]/35 flex items-center justify-center font-black">
                   <i className="fas fa-clipboard-list text-lg"></i>
                 </div>
                 <div>
-                  <h3 className="font-bold text-base text-white flex items-center gap-2">
+                  <h3 className="font-bold text-base text-[#111215] flex items-center gap-2 flex-wrap">
                     <span>{selectedScreenerModalCandidate.candidateInfo?.name || 'Candidate'}</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-bold uppercase tracking-wider border border-blue-500/30">
+                    <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-[#F8F9F5] text-[#575A51] font-bold uppercase tracking-wider border border-[#E4E7DC]">
                       Screener Responses
                     </span>
                   </h3>
-                  <p className="text-xs text-[#8f8f8f] font-mono">
+                  <p className="text-xs text-[#73766C] font-mono mt-0.5">
                     {selectedScreenerModalCandidate.candidateInfo?.email || ''}
                     {selectedScreenerModalCandidate.candidateInfo?.phone ? ` • ${selectedScreenerModalCandidate.candidateInfo.phone}` : ''}
                   </p>
@@ -867,17 +862,17 @@ const InterviewResponses: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedScreenerModalCandidate(null)}
-                className="w-8 h-8 rounded-full flex items-center justify-center bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full flex items-center justify-center bg-[#F8F9F5] hover:bg-[#E4E7DC]/60 text-[#575A51] hover:text-[#111215] border border-[#E4E7DC] transition-colors cursor-pointer"
               >
                 <i className="fas fa-times"></i>
               </button>
             </div>
 
             <div className="flex items-center justify-between flex-wrap gap-2 px-1">
-              <span className="text-xs text-[#8f8f8f]">
+              <span className="text-xs text-[#575A51]">
                 Review all verified candidate responses submitted during pre-screening.
               </span>
-              <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
                 <i className="fas fa-check-circle text-xs"></i>
                 <span>
                   {selectedScreenerModalCandidate.screenerPassedCount ?? selectedScreenerModalCandidate.screeningAnswers?.length}/
@@ -895,27 +890,27 @@ const InterviewResponses: React.FC = () => {
                 const cat = ans.category || (ans.type === 'number' ? 'Experience' : ans.type === 'yes_no' ? 'Requirement' : 'General');
 
                 return (
-                  <div key={idx} className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.08] hover:border-blue-500/30 transition-colors space-y-2.5">
+                  <div key={idx} className="p-4 rounded-2xl bg-[#FAFAF8] border border-[#E4E7DC] hover:border-[#8FB305]/40 transition-colors space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
-                      <span className="text-xs font-semibold text-white leading-relaxed flex-1">
-                        <span className="font-black text-blue-400 mr-1.5">Q{idx + 1}.</span>
+                      <span className="text-xs font-semibold text-[#111215] leading-relaxed flex-1">
+                        <span className="font-black text-[#8FB305] mr-1.5">Q{idx + 1}.</span>
                         {qText}
                       </span>
-                      <span className="text-[9px] font-bold px-2 py-0.5 rounded bg-white/10 text-[#8f8f8f] uppercase shrink-0">
+                      <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-white text-[#575A51] border border-[#E4E7DC] uppercase shrink-0">
                         {cat}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#8f8f8f]">
+                    <div className="flex items-center justify-between pt-2 border-t border-[#E4E7DC]">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C]">
                         Candidate Response
                       </span>
                       <span className={`text-xs font-bold px-3 py-1 rounded-lg flex items-center gap-1.5 ${
                         isPassed
-                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                           : isFailed
-                          ? 'bg-rose-500/15 text-rose-400 border border-rose-500/30'
-                          : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                          : 'bg-blue-50 text-blue-700 border border-blue-200'
                       }`}>
                         <i className={`fas ${isPassed ? 'fa-check' : isFailed ? 'fa-times' : 'fa-info-circle'} text-[10px]`}></i>
                         <span>{aVal}</span>
@@ -926,11 +921,11 @@ const InterviewResponses: React.FC = () => {
               })}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-white/10">
+            <div className="flex justify-end pt-3 border-t border-[#E4E7DC]">
               <button
                 type="button"
                 onClick={() => setSelectedScreenerModalCandidate(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold bg-white text-black hover:bg-[#eaeaea] transition-colors cursor-pointer"
+                className="px-5 py-2 rounded-full text-xs font-bold bg-[#111215] text-white hover:bg-[#202227] transition-colors cursor-pointer"
               >
                 Close
               </button>

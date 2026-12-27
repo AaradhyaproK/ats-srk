@@ -90,10 +90,19 @@ export interface MorphResumeModalProps {
   onDiscussWhatsApp?: () => void;
 }
 
+interface MorphedTextSpan {
+  text: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+}
+
 interface MorphedPageInfo {
   dataUrl: string;
   ptWidth: number;
   ptHeight: number;
+  textSpans?: MorphedTextSpan[];
 }
 
 // Helper: Comprehensive Sanitization for Morphed (Blind) Resume
@@ -230,6 +239,7 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
   const [isOpeningTab, setIsOpeningTab] = useState<boolean>(false);
   const [morphedPages, setMorphedPages] = useState<MorphedPageInfo[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [clickedTextSpan, setClickedTextSpan] = useState<{ pageIdx: number; span: MorphedTextSpan } | null>(null);
 
   // Inherit day/night mode directly from the application theme
   let isAppDark = false;
@@ -418,6 +428,7 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
 
         // 2. Locate all text items matching contact info, emails, phones, web links, and custom words
         const textContent = await page.getTextContent();
+        const pageTextSpans: MorphedTextSpan[] = [];
 
         textContent.items.forEach((item: any) => {
           const str = String(item.str || '').trim();
@@ -508,16 +519,33 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
             const fontHeight = fontPt * scale;
             const itemWidth = Math.max(8 * scale, (item.width || str.length * 6.5) * scale);
 
-            const padX = 2 * scale;
-            const padY = 2 * scale;
+            const padX = 1.5 * scale;
+            const ascent = fontHeight * 0.92;
+            const descent = Math.min(fontHeight * 0.2, 3.5 * scale);
             const boxX = Math.max(0, vx - padX);
-            const boxY = Math.max(0, vy - fontHeight - padY);
+            const boxY = Math.max(0, vy - ascent - 0.5 * scale);
             const boxW = Math.min(canvas.width - boxX, itemWidth + padX * 2);
-            const boxH = Math.min(canvas.height - boxY, fontHeight * 1.35 + padY * 2);
+            const boxH = Math.min(canvas.height - boxY, ascent + descent + 0.5 * scale);
 
             // Clean, pure white mask to seamlessly blend into document background
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(boxX, boxY, boxW, boxH);
+          } else if (str.trim().length > 1 && item.transform && item.transform.length >= 6) {
+            const [vx, vy] = viewport.convertToViewportPoint(item.transform[4], item.transform[5]);
+            const fontPt = Math.hypot(item.transform[2], item.transform[3]) || item.height || 12;
+            const fontHeight = fontPt * scale;
+            const itemWidth = Math.max(8 * scale, (item.width || str.length * 6.5) * scale);
+            const leftPct = Math.max(0, (vx / canvas.width) * 100);
+            const topPct = Math.max(0, ((vy - fontHeight * 0.92) / canvas.height) * 100);
+            const widthPct = Math.min(100 - leftPct, (itemWidth / canvas.width) * 100);
+            const heightPct = Math.min(100 - topPct, ((fontHeight * 1.1) / canvas.height) * 100);
+            pageTextSpans.push({
+              text: str.trim(),
+              leftPct,
+              topPct,
+              widthPct,
+              heightPct,
+            });
           }
         });
 
@@ -540,10 +568,43 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
           // ignore annotation errors
         }
 
+        // 4. Stamp Candidate Enrollment Number badge in top-right corner of masked resume
+        if (candidate?.enrollmentNumber) {
+          const badgeText = `ID: ${String(candidate.enrollmentNumber)}`;
+          const fontSize = Math.round(10 * scale);
+          ctx.font = `bold ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+          const textMetrics = ctx.measureText(badgeText);
+          const padX = 8 * scale;
+          const badgeW = textMetrics.width + padX * 2;
+          const badgeH = 20 * scale;
+          const badgeX = canvas.width - badgeW - 14 * scale;
+          const badgeY = 12 * scale;
+          const r = 4 * scale;
+
+          ctx.fillStyle = '#111215';
+          ctx.beginPath();
+          ctx.moveTo(badgeX + r, badgeY);
+          ctx.lineTo(badgeX + badgeW - r, badgeY);
+          ctx.quadraticCurveTo(badgeX + badgeW, badgeY, badgeX + badgeW, badgeY + r);
+          ctx.lineTo(badgeX + badgeW, badgeY + badgeH - r);
+          ctx.quadraticCurveTo(badgeX + badgeW, badgeY + badgeH, badgeX + badgeW - r, badgeY + badgeH);
+          ctx.lineTo(badgeX + r, badgeY + badgeH);
+          ctx.quadraticCurveTo(badgeX, badgeY + badgeH, badgeX, badgeY + badgeH - r);
+          ctx.lineTo(badgeX, badgeY + r);
+          ctx.quadraticCurveTo(badgeX, badgeY, badgeX + r, badgeY);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#D4F82C';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, badgeX + padX, badgeY + badgeH / 2);
+        }
+
         pagesList.push({
           dataUrl: canvas.toDataURL('image/jpeg', 0.96),
           ptWidth: ptViewport.width,
-          ptHeight: ptViewport.height
+          ptHeight: ptViewport.height,
+          textSpans: pageTextSpans,
         });
       }
 
@@ -673,9 +734,14 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
 
     try {
       const pdf = await generateMorphedPdfDocument();
-      const candidateTitle = isClientPortal && maskedTitle
-        ? maskedTitle.replace(/[^a-zA-Z0-9_-]/g, '_')
-        : candidate.name ? candidate.name.replace(/[^a-zA-Z0-9_-]/g, '_') : 'Candidate';
+      const enrollmentNo = candidate.enrollmentNumber
+        ? String(candidate.enrollmentNumber).replace(/[^a-zA-Z0-9_-]/g, '_')
+        : '';
+      const candidateTitle = enrollmentNo
+        ? enrollmentNo
+        : isClientPortal && maskedTitle
+          ? maskedTitle.replace(/[^a-zA-Z0-9_-]/g, '_')
+          : candidate.name ? candidate.name.replace(/[^a-zA-Z0-9_-]/g, '_') : 'Candidate';
       const fileName = `${candidateTitle}_Masked_Resume.pdf`;
       pdf.save(fileName);
     } catch (error) {
@@ -750,10 +816,8 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
         {/* Top Header Bar */}
         <div
           className={`flex items-center justify-between gap-2 px-3 sm:px-5 py-2.5 sm:py-3.5 border-b transition-colors shrink-0 pr-13 sm:pr-16 ${
-            isClientPortal
-              ? 'bg-[#F8F9F5] dark:bg-[#15161A] border-[#E4E7DC] dark:border-white/10'
-              : isDay
-              ? 'bg-slate-50 border-slate-200 text-slate-900'
+            isClientPortal || isDay
+              ? 'bg-[#F8F9F5] border-[#E4E7DC] text-[#111215]'
               : 'bg-[#121318] border-white/10 text-white'
           }`}
         >
@@ -761,11 +825,9 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <div
               className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl shrink-0 transition-colors ${
-                isClientPortal
-                  ? 'bg-[#D4F82C] text-[#111215] border border-[#8FB305]/40 shadow-2xs'
-                  : isDay
-                  ? 'bg-purple-100 text-purple-700 border border-purple-200'
-                  : 'bg-purple-600/20 text-purple-400 border border-purple-500/30'
+                isClientPortal || isDay
+                  ? 'bg-[#111215] text-[#D4F82C] shadow-2xs'
+                  : 'bg-[#D4F82C] text-[#111215]'
               }`}
             >
               {isClientPortal ? <ShieldCheck size={18} strokeWidth={2.4} /> : <Wand2 size={16} strokeWidth={2.2} />}
@@ -779,20 +841,18 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
                 </h3>
                 <span
                   className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
-                    isClientPortal
-                      ? 'bg-[#D4F82C]/25 text-[#111215] dark:text-[#D4F82C] border-[#8FB305]/40'
-                      : isDay
-                      ? 'bg-purple-100 text-purple-700 border-purple-200'
-                      : 'bg-purple-500/15 text-purple-300 border-purple-500/25'
+                    isClientPortal || isDay
+                      ? 'bg-white text-[#111215] border-[#E4E7DC]'
+                      : 'bg-white/10 text-[#D4F82C] border-white/15'
                   }`}
                 >
-                  <ShieldCheck size={11} strokeWidth={2.4} />
+                  <ShieldCheck size={11} strokeWidth={2.4} className="text-emerald-600" />
                   {isClientPortal ? 'Realtime Masked' : 'Protected'}
                 </span>
               </div>
               <p
                 className={`text-[11px] sm:text-xs truncate hidden xs:block sm:block ${
-                  isClientPortal ? 'text-[#73766C] dark:text-neutral-400' : isDay ? 'text-slate-500' : 'text-zinc-400'
+                  isClientPortal || isDay ? 'text-[#575A51]' : 'text-zinc-400'
                 }`}
               >
                 {isClientPortal
@@ -804,55 +864,11 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
 
           {/* Right Action Controls Toolbar */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* View Tab Switcher (Original Redacted vs Formatted Profile) - hidden in Client Portal */}
-            {!isClientPortal && morphedPages.length > 0 && (
-              <div
-                className={`flex items-center rounded-lg p-0.5 border ${
-                  isDay
-                    ? 'bg-slate-200/70 border-slate-300'
-                    : 'bg-white/5 border-white/10'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('original')}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                    activeTab === 'original'
-                      ? isDay
-                        ? 'bg-white text-purple-700 shadow-xs'
-                        : 'bg-purple-600 text-white shadow-xs'
-                      : isDay
-                      ? 'text-slate-600 hover:text-slate-900'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  Original Redacted
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('executive')}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-                    activeTab === 'executive'
-                      ? isDay
-                        ? 'bg-white text-purple-700 shadow-xs'
-                        : 'bg-purple-600 text-white shadow-xs'
-                      : isDay
-                      ? 'text-slate-600 hover:text-slate-900'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  Formatted Profile
-                </button>
-              </div>
-            )}
-
             {/* Zoom Controls */}
             <div
               className={`hidden md:flex items-center gap-1 rounded-full px-2.5 py-1 border ${
-                isClientPortal
-                  ? 'bg-white dark:bg-white/5 border-[#E4E7DC] dark:border-white/10 text-[#575A51] dark:text-neutral-300'
-                  : isDay
-                  ? 'bg-slate-100 border-slate-300 text-slate-600'
+                isClientPortal || isDay
+                  ? 'bg-white border-[#E4E7DC] text-[#575A51]'
                   : 'bg-white/5 border-white/10 text-zinc-400'
               }`}
             >
@@ -881,10 +897,8 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
               onClick={handleOpenPDFInNewTab}
               disabled={isOpeningTab || isProcessing}
               className={`px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 border ${
-                isClientPortal
-                  ? 'bg-white dark:bg-white/5 hover:bg-[#F8F9F5] dark:hover:bg-white/10 text-[#111215] dark:text-[#F8F9F5] border-[#E4E7DC] dark:border-white/10 shadow-2xs'
-                  : isDay
-                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                isClientPortal || isDay
+                  ? 'bg-white hover:bg-[#F8F9F5] text-[#111215] border-[#E4E7DC] shadow-2xs'
                   : 'bg-white/10 hover:bg-white/15 text-white border-white/10'
               }`}
               title="Open Morphed PDF in New Browser Tab"
@@ -903,9 +917,9 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
               onClick={handleDownloadPDF}
               disabled={isDownloading || isProcessing}
               className={`px-3 sm:px-4 py-1.5 rounded-full disabled:opacity-50 text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 ${
-                isClientPortal
-                  ? 'bg-[#111215] text-[#D4F82C] dark:bg-[#D4F82C] dark:text-[#111215] hover:opacity-90 shadow-2xs'
-                  : 'bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-600/25'
+                isClientPortal || isDay
+                  ? 'bg-[#111215] !text-white hover:bg-[#202227] shadow-2xs'
+                  : 'bg-[#D4F82C] text-[#111215] hover:opacity-90'
               }`}
               title="Download Masked Resume PDF"
               aria-label="Download Masked PDF"
@@ -929,7 +943,7 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
         {!isClientPortal && (
           <div
             className={`border-b px-5 py-2.5 transition-colors shrink-0 ${
-              isDay ? 'bg-slate-50/90 border-slate-200' : 'bg-[#151620] border-white/10'
+              isDay ? 'bg-white border-[#E4E7DC]' : 'bg-[#151620] border-white/10'
             }`}
           >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -937,10 +951,10 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
             <div className="flex items-center gap-2 flex-1 min-w-[280px]">
               <div
                 className={`flex items-center gap-1.5 text-xs font-bold shrink-0 ${
-                  isDay ? 'text-purple-700' : 'text-purple-300'
+                  isDay ? 'text-[#111215]' : 'text-[#D4F82C]'
                 }`}
               >
-                <Eraser size={14} className={isDay ? 'text-purple-600' : 'text-purple-400'} />
+                <Eraser size={14} className={isDay ? 'text-[#8FB305]' : 'text-[#D4F82C]'} />
                 <span>Auto-Remove Tool:</span>
               </div>
 
@@ -956,31 +970,31 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
                   value={customWordInput}
                   onChange={(e) => setCustomWordInput(e.target.value)}
                   placeholder="Type any word or phrase to remove (e.g. current company, college, city)..."
-                  className={`flex-1 min-w-[200px] h-8 px-3 rounded-lg text-xs transition-colors border focus:outline-none focus:ring-1 focus:ring-purple-500 ${
+                  className={`flex-1 min-w-[200px] h-8 px-3 rounded-full text-xs transition-colors border focus:outline-none ${
                     isDay
-                      ? 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-purple-600 shadow-xs'
-                      : 'bg-[#0e0f14] border-white/15 text-white placeholder-zinc-500 focus:border-purple-500'
+                      ? 'bg-[#F8F9F5] border-[#E4E7DC] text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white'
+                      : 'bg-[#0e0f14] border-white/15 text-white placeholder-zinc-500 focus:border-[#D4F82C]'
                   }`}
                 />
                 <button
                   type="submit"
                   disabled={!customWordInput.trim()}
-                  className="h-8 px-3 rounded-lg bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-xs font-semibold text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+                  className="h-8 px-3.5 rounded-full bg-[#111215] hover:bg-[#202227] disabled:opacity-40 text-xs font-semibold !text-white flex items-center gap-1 transition-colors cursor-pointer shrink-0"
                 >
-                  <Plus size={13} />
+                  <Plus size={13} className="text-[#D4F82C]" />
                   <span>Remove Word</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleRemoveCurrentSelection}
-                  className={`h-8 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0 border ${
+                  className={`h-8 px-3 rounded-full text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer shrink-0 border ${
                     isDay
-                      ? 'bg-slate-200/80 hover:bg-slate-300 text-slate-700 hover:text-slate-900 border-slate-300'
+                      ? 'bg-[#F8F9F5] hover:bg-[#E4E7DC]/60 text-[#111215] border-[#E4E7DC]'
                       : 'bg-white/10 hover:bg-white/15 text-zinc-300 hover:text-white border-white/5'
                   }`}
                   title="Click to remove text you highlighted with cursor"
                 >
-                  <Scissors size={12} className={isDay ? 'text-slate-600' : 'text-zinc-400'} />
+                  <Scissors size={12} className={isDay ? 'text-[#575A51]' : 'text-zinc-400'} />
                   <span className="hidden sm:inline">Remove Highlighted</span>
                 </button>
               </form>
@@ -991,7 +1005,7 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span
                   className={`text-[11px] font-medium ${
-                    isDay ? 'text-slate-500' : 'text-zinc-400'
+                    isDay ? 'text-[#73766C]' : 'text-zinc-400'
                   }`}
                 >
                   Quick Auto-Remove:
@@ -1001,10 +1015,10 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
                     key={sIdx}
                     type="button"
                     onClick={() => handleAddCustomWord(sug.value)}
-                    className={`h-6 px-2 rounded-md text-[11px] font-medium transition-colors cursor-pointer flex items-center gap-1 border ${
+                    className={`h-6 px-2.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer flex items-center gap-1 border ${
                       isDay
-                        ? 'bg-white hover:bg-purple-50 hover:text-purple-700 text-slate-700 border-slate-300 hover:border-purple-300 shadow-xs'
-                        : 'bg-white/5 hover:bg-purple-500/20 hover:text-purple-300 text-zinc-300 border-white/10 hover:border-purple-500/30'
+                        ? 'bg-[#F8F9F5] hover:bg-[#111215] hover:!text-white text-[#111215] border-[#E4E7DC]'
+                        : 'bg-white/5 hover:bg-white/15 text-zinc-300 border-white/10'
                     }`}
                     title={`Click to auto-remove ${sug.value}`}
                   >
@@ -1099,17 +1113,83 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
               {morphedPages.map((page, idx) => (
                 <div
                   key={idx}
+                  onClick={() => setClickedTextSpan(null)}
                   className={`bg-white rounded-lg overflow-hidden border max-w-[210mm] mx-auto transition-shadow ${
                     isDay
                       ? 'shadow-xl border-slate-300'
                       : 'shadow-2xl border-zinc-700/60'
                   }`}
                 >
-                  <img
-                    src={page.dataUrl}
-                    alt={`Page ${idx + 1}`}
-                    className="w-full h-auto block select-none pointer-events-none"
-                  />
+                  <div className="relative">
+                    <img
+                      src={page.dataUrl}
+                      alt={`Page ${idx + 1}`}
+                      className="w-full h-auto block select-none pointer-events-none"
+                    />
+                    {!isClientPortal && page.textSpans && page.textSpans.length > 0 && (
+                      <div className="absolute inset-0 z-10">
+                        {page.textSpans.map((span, sIdx) => {
+                          const isSelected = clickedTextSpan?.pageIdx === idx && clickedTextSpan.span === span;
+                          return (
+                            <button
+                              key={sIdx}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setClickedTextSpan({ pageIdx: idx, span });
+                              }}
+                              style={{
+                                left: `${span.leftPct}%`,
+                                top: `${span.topPct}%`,
+                                width: `${span.widthPct}%`,
+                                height: `${span.heightPct}%`,
+                              }}
+                              title={`Click to remove: "${span.text}"`}
+                              className={`absolute rounded-xs transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-[#D4F82C]/60 ring-1 ring-[#111215]'
+                                  : 'hover:bg-[#D4F82C]/40 hover:ring-1 hover:ring-[#111215]/40'
+                              }`}
+                            />
+                          );
+                        })}
+
+                        {clickedTextSpan && clickedTextSpan.pageIdx === idx && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                              left: `${Math.min(72, Math.max(2, clickedTextSpan.span.leftPct))}%`,
+                              top: `${Math.max(1, clickedTextSpan.span.topPct - 5.5)}%`,
+                            }}
+                            className="absolute z-20 flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-2.5 py-1 shadow-lg"
+                          >
+                            <span className="text-[11px] font-semibold text-[#111215] max-w-[160px] truncate">
+                              "{clickedTextSpan.span.text}"
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleAddCustomWord(clickedTextSpan.span.text);
+                                setClickedTextSpan(null);
+                              }}
+                              className="inline-flex h-6 items-center gap-1 rounded-full bg-[#111215] px-2.5 text-[11px] font-bold !text-white hover:bg-[#202227] cursor-pointer shrink-0"
+                            >
+                              <Eraser size={11} className="text-[#D4F82C]" />
+                              <span>Remove</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setClickedTextSpan(null)}
+                              className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[#73766C] hover:bg-[#F8F9F5] hover:text-[#111215] cursor-pointer"
+                              title="Cancel"
+                            >
+                              <X size={11} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <div
                     className={`px-4 py-1.5 text-right text-[10px] border-t font-medium ${
                       isDay

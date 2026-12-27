@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useLayoutEffect } from 'react';
+import React, { useEffect, useState, useRef, useLayoutEffect, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import gsap from 'gsap';
 import { collection, query, where, doc, deleteDoc, setDoc, serverTimestamp, updateDoc, orderBy, onSnapshot, collectionGroup, limit } from 'firebase/firestore';
@@ -7,13 +7,20 @@ import { getAuth, createUserWithEmailAndPassword, signOut } from 'firebase/auth'
 import { db, auth } from '../services/firebase';
 import { RevenueAreaChart, UserPieChart, JobBarChart } from '../components/AdminCharts';
 import { GShapeAnimation } from '../components/AdminAnimations';
-import { Users, FileText, DollarSign, UserPlus, UserCheck, Briefcase, CheckCircle, XCircle, Trash2, Bell, Sun, Moon, Monitor, Video, Menu, X, Search, ShieldCheck, ShieldX, BookOpen, MessageSquare as MessageSquareIcon, Bug, Star, Activity, Database, Key, Globe, Copy, Check, Code, Server, TrendingUp, Gauge, Download, HardDrive } from 'lucide-react';
+import { Users, FileText, DollarSign, UserPlus, UserCheck, Briefcase, CheckCircle, XCircle, Trash2, Bell, Sun, Moon, Monitor, Video, Menu, X, Search, ShieldCheck, ShieldX, BookOpen, MessageSquare as MessageSquareIcon, Bug, Star, Activity, Database, Key, Globe, Copy, Check, Code, Server, TrendingUp, Gauge, Download, Flame, Kanban, PlusCircle } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { useMessageBox } from '../components/MessageBox';
 import Logo from '../components/Logo';
 import AdminApiTester from './AdminApiTester';
 import { useFreeTrial } from '../hooks/useFreeTrial';
 import { startFreeTrial, endFreeTrial } from '../services/freeTrialService';
+
+const AdminAddCandidate = React.lazy(() => import('./AddCandidate'));
+const AdminResumeDump = React.lazy(() => import('./ResumeDump'));
+const AdminAllJobs = React.lazy(() => import('./RecruiterAllJobs'));
+const AdminPostJob = React.lazy(() => import('./CreateInterview'));
+const AdminHotLeads = React.lazy(() => import('./HotLeads'));
+const AdminKanbanPipeline = React.lazy(() => import('./KanbanPipeline'));
 
 const AdminDashboard: React.FC = () => {
   // Real-time Data State
@@ -32,7 +39,7 @@ const AdminDashboard: React.FC = () => {
   const [perInterviewPrice, setPerInterviewPrice] = useState<number>(150);
 
   // UI State
-  const [activeTab, setActiveTab] = useState<'overview' | 'requests' | 'users' | 'jobs' | 'consents' | 'transactions' | 'submissions' | 'reviews' | 'api' | 'apiTester' | 'dbAccess'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'addCandidate' | 'resumeDump' | 'allJobs' | 'postJob' | 'hotLeads' | 'pipeline' | 'requests' | 'users' | 'jobs' | 'consents' | 'transactions' | 'submissions' | 'reviews' | 'api' | 'apiTester' | 'dbAccess'>('overview');
   const [dbSubTab, setDbSubTab] = useState<'submissions' | 'interviews' | 'users'>('submissions');
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
@@ -847,8 +854,8 @@ const AdminDashboard: React.FC = () => {
 
         {/* Mobile Sidebar Drawer */}
         <nav
-          className={`fixed lg:hidden top-0 left-0 h-full w-64 bg-white dark:bg-zinc-900 z-50 transform transition-transform duration-300 ease-in-out ${isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
-            } border-r border-gray-200 dark:border-white/10 p-4 pt-20`}
+          className={`fixed lg:hidden top-0 left-0 h-full w-64 bg-white dark:bg-zinc-900 z-50 transform transition-transform duration-300 ease-in-out overflow-y-auto ${isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+            } border-r border-gray-200 dark:border-white/10 p-3 pt-20`}
         >
           <button
             onClick={() => setIsMobileSidebarOpen(false)}
@@ -856,10 +863,15 @@ const AdminDashboard: React.FC = () => {
           >
             <X className="w-5 h-5" />
           </button>
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1">
             {[
               { id: 'overview', label: 'Overview', icon: Briefcase },
-              { id: 'addCandidate', label: 'Add Candidate & Resume', icon: UserPlus },
+              { id: 'addCandidate', label: 'Add Candidate', icon: UserPlus },
+              { id: 'resumeDump', label: 'Resume Dump', icon: Database },
+              { id: 'allJobs', label: 'All Jobs', icon: Briefcase },
+              { id: 'postJob', label: 'Post Job', icon: PlusCircle },
+              { id: 'hotLeads', label: 'Candidate Responses', icon: Flame },
+              { id: 'pipeline', label: 'Pipeline Kanban', icon: Kanban },
               { id: 'requests', label: 'Requests', icon: UserCheck, count: requests.length },
               { id: 'users', label: 'Users', icon: Users, count: users.length },
               { id: 'jobs', label: 'Interviews', icon: FileText, count: jobs.length },
@@ -871,32 +883,29 @@ const AdminDashboard: React.FC = () => {
               { id: 'blogs', label: 'Manage Blogs', icon: BookOpen },
               { id: 'stats', label: 'Platform Stats', icon: Activity },
               { id: 'rateLimiting', label: 'Rate Limiting', icon: Gauge },
-              { id: 'storage', label: 'Amazon S3 Storage', icon: HardDrive },
-              { id: 'apiTester', label: 'API Playground & Tester', icon: Code },
-              { id: 'api', label: 'API & Integrations', icon: Database }
+              { id: 'apiTester', label: 'API Playground', icon: Code },
+              { id: 'api', label: 'API & Integrations', icon: Globe }
             ].map(item => (
               <button
                 key={item.id}
                 onClick={() => {
-                  if (item.id === 'addCandidate') navigate('/recruiter/add-candidate');
-                  else if (item.id === 'blogs') navigate('/admin/blogs');
+                  if (item.id === 'blogs') navigate('/admin/blogs');
                   else if (item.id === 'stats') navigate('/admin/stats');
                   else if (item.id === 'rateLimiting') navigate('/admin/rate-limiting');
-                  else if (item.id === 'storage') navigate('/admin/storage');
-                  else setActiveTab(item.id as any); 
-                  setIsMobileSidebarOpen(false); 
+                  else setActiveTab(item.id as any);
+                  setIsMobileSidebarOpen(false);
                 }}
-                className={`flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition-all ${activeTab === item.id
+                className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all text-left cursor-pointer ${activeTab === item.id
                   ? 'bg-primary text-white dark:text-zinc-900 shadow-lg shadow-primary/20'
                   : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5'
                   }`}
               >
-                <div className="flex items-center gap-3">
-                  <item.icon className="w-5 h-5" />
-                  {item.label}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <item.icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
                 </div>
                 {item.count !== undefined && (
-                  <span className={`px-2 py-0.5 rounded-md text-xs ${activeTab === item.id ? 'bg-white/20 dark:bg-black/10 text-white dark:text-zinc-900' : 'bg-gray-200 dark:bg-white/10'}`}>
+                  <span className={`px-2 py-0.5 rounded-md text-xs shrink-0 ${activeTab === item.id ? 'bg-white/20 dark:bg-black/10 text-white dark:text-zinc-900' : 'bg-gray-200 dark:bg-white/10'}`}>
                     {item.count}
                   </span>
                 )}
@@ -906,10 +915,15 @@ const AdminDashboard: React.FC = () => {
         </nav>
 
         {/* Desktop Sidebar Navigation */}
-        <nav ref={sidebarRef} className="hidden lg:flex flex-col w-64 h-[calc(100vh-73px)] sticky top-[73px] border-r border-gray-200 dark:border-white/10 p-4 gap-2">
+        <nav ref={sidebarRef} className="hidden lg:flex flex-col w-64 h-[calc(100vh-73px)] sticky top-[73px] overflow-y-auto shrink-0 border-r border-gray-200 dark:border-white/10 p-3 gap-1">
           {[
             { id: 'overview', label: 'Overview', icon: Briefcase },
-            { id: 'addCandidate', label: 'Add Candidate & Resume', icon: UserPlus },
+            { id: 'addCandidate', label: 'Add Candidate', icon: UserPlus },
+            { id: 'resumeDump', label: 'Resume Dump', icon: Database },
+            { id: 'allJobs', label: 'All Jobs', icon: Briefcase },
+            { id: 'postJob', label: 'Post Job', icon: PlusCircle },
+            { id: 'hotLeads', label: 'Candidate Responses', icon: Flame },
+            { id: 'pipeline', label: 'Pipeline Kanban', icon: Kanban },
             { id: 'requests', label: 'Requests', icon: UserCheck, count: requests.length },
             { id: 'users', label: 'Users', icon: Users, count: users.length },
             { id: 'jobs', label: 'Interviews', icon: FileText, count: jobs.length },
@@ -921,31 +935,28 @@ const AdminDashboard: React.FC = () => {
             { id: 'blogs', label: 'Manage Blogs', icon: BookOpen },
             { id: 'stats', label: 'Platform Stats', icon: Activity },
             { id: 'rateLimiting', label: 'Rate Limiting', icon: Gauge },
-            { id: 'storage', label: 'Amazon S3 Storage', icon: HardDrive },
-            { id: 'apiTester', label: 'API Playground & Tester', icon: Code },
-            { id: 'api', label: 'API & Integrations', icon: Database }
+            { id: 'apiTester', label: 'API Playground', icon: Code },
+            { id: 'api', label: 'API & Integrations', icon: Globe }
           ].map(item => (
             <button
               key={item.id}
-              onClick={() => { 
-                if (item.id === 'addCandidate') navigate('/recruiter/add-candidate');
-                else if (item.id === 'blogs') navigate('/admin/blogs');
+              onClick={() => {
+                if (item.id === 'blogs') navigate('/admin/blogs');
                 else if (item.id === 'stats') navigate('/admin/stats');
                 else if (item.id === 'rateLimiting') navigate('/admin/rate-limiting');
-                else if (item.id === 'storage') navigate('/admin/storage');
                 else setActiveTab(item.id as any);
               }}
-              className={`flex items-center justify-between px-4 py-3 rounded-xl text-sm font-medium transition-all ${activeTab === item.id
+              className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all text-left shrink-0 cursor-pointer ${activeTab === item.id
                 ? 'bg-primary text-white dark:text-zinc-900 shadow-lg shadow-primary/20'
                 : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/5'
                 }`}
             >
-              <div className="flex items-center gap-3">
-                <item.icon className="w-5 h-5" />
-                {item.label}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <item.icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
               </div>
               {item.count !== undefined && (
-                <span className={`px-2 py-0.5 rounded-md text-xs ${activeTab === item.id ? 'bg-white/20 dark:bg-black/10 text-white dark:text-zinc-900' : 'bg-gray-200 dark:bg-white/10'}`}>
+                <span className={`px-2 py-0.5 rounded-md text-xs shrink-0 ${activeTab === item.id ? 'bg-white/20 dark:bg-black/10 text-white dark:text-zinc-900' : 'bg-gray-200 dark:bg-white/10'}`}>
                   {item.count}
                 </span>
               )}
@@ -2184,6 +2195,25 @@ push_job_description()`
                 )}
               </div>
             </div>
+          )}
+
+          {(activeTab === 'addCandidate' || activeTab === 'resumeDump' || activeTab === 'allJobs' || activeTab === 'postJob' || activeTab === 'hotLeads' || activeTab === 'pipeline') && (
+            <Suspense
+              fallback={
+                <div className="flex items-center justify-center py-20 text-sm text-gray-500 dark:text-gray-400">
+                  Loading workspace...
+                </div>
+              }
+            >
+              <div className="-m-4 sm:-m-6 lg:-m-8">
+                {activeTab === 'addCandidate' && <AdminAddCandidate />}
+                {activeTab === 'resumeDump' && <AdminResumeDump />}
+                {activeTab === 'allJobs' && <AdminAllJobs />}
+                {activeTab === 'postJob' && <AdminPostJob />}
+                {activeTab === 'hotLeads' && <AdminHotLeads />}
+                {activeTab === 'pipeline' && <AdminKanbanPipeline />}
+              </div>
+            </Suspense>
           )}
 
         </main>

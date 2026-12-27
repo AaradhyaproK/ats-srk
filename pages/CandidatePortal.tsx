@@ -46,6 +46,7 @@ import {
   Layers,
   Award,
   FileCheck,
+  Receipt,
   Share2,
   RefreshCw,
   Send,
@@ -226,6 +227,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
   const [quickExpectedSalary, setQuickExpectedSalary] = useState('');
   const [quickNoticePeriod, setQuickNoticePeriod] = useState('Immediate');
   const [quickResumeFile, setQuickResumeFile] = useState<File | null>(null);
+  const [quickResumeUrl, setQuickResumeUrl] = useState<string>('');
   const [isUploadingQuickResume, setIsUploadingQuickResume] = useState(false);
 
   // Active Tab inside Dashboard: 'dashboard' | 'matches' | 'applied' | 'assessments' | 'assessment-results' | 'resume' | 'edit-profile'
@@ -910,21 +912,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
   // ── 3. Quick Resume File Upload for New Candidates ──
   const handleQuickResumeUpload = async (file: File) => {
     if (!file) return;
+    setQuickResumeFile(file);
+    setQuickResumeUrl('');
     setIsUploadingQuickResume(true);
     setAutofetchError(null);
     try {
       const uploadedUrl = await uploadToCloudinary(file, 'auto');
       if (uploadedUrl) {
-        setQuickResumeFile(file);
-        setAutofetchedCandidate((prev: any) => ({
-          ...(prev || {}),
-          resumeUrl: uploadedUrl,
-          resumeName: file.name,
-        }));
+        setQuickResumeUrl(uploadedUrl);
       }
     } catch (err: any) {
       console.warn('Resume upload error:', err);
-      setAutofetchError('Resume upload failed. You can proceed without resume or try again.');
+      setAutofetchError('Resume upload failed. Please try attaching your resume again.');
     } finally {
       setIsUploadingQuickResume(false);
     }
@@ -950,7 +949,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       : (quickEmail || autofetchedCandidate?.email || (rawDigits.length >= 7 ? `${rawDigits.slice(-10)}@candidate.quickapply` : ''));
     const cleanPhone = (quickPhone || autofetchedCandidate?.phone || (!isEmail ? rawInput : '')).trim();
     const cleanName = (quickName || autofetchedCandidate?.name || (isEmail ? cleanEmail.split('@')[0] : `Applicant ${rawDigits.slice(-4)}`)).trim();
-    let resumeUrl = autofetchedCandidate?.resumeUrl || '';
+    let resumeUrl = autofetchedCandidate?.resumeUrl || quickResumeUrl || '';
 
     if (!cleanEmail && !cleanPhone) {
       setAutofetchError('Please enter a valid email address or contact number.');
@@ -1747,6 +1746,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               education: existing.education || item.education,
               experience: existing.experience || item.experience,
               accessCode: existing.accessCode || item.accessCode || codeClean,
+              enableScreenerQuestions: existing.enableScreenerQuestions ?? item.enableScreenerQuestions ?? false,
               screeningQuestions: (Array.isArray(existing.screeningQuestions) && existing.screeningQuestions.length > 0)
                 ? existing.screeningQuestions
                 : (Array.isArray(item.screeningQuestions) && item.screeningQuestions.length > 0 ? item.screeningQuestions : existing.screeningQuestions || item.screeningQuestions),
@@ -2855,11 +2855,28 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     if (!targetJob) return;
 
     let questions: ScreeningQuestion[] = [];
+    let isScreenerEnabled = targetJob.enableScreenerQuestions === true;
     try {
       const [jobSnap, intSnap] = await Promise.all([
         getDoc(doc(db, 'jobs', targetJob.id)).catch(() => null),
         getDoc(doc(db, 'interviews', targetJob.id)).catch(() => null),
       ]);
+      const jobFlag = jobSnap?.exists() ? jobSnap.data()?.enableScreenerQuestions : undefined;
+      const intFlag = intSnap?.exists() ? intSnap.data()?.enableScreenerQuestions : undefined;
+      if (typeof jobFlag === 'boolean') {
+        isScreenerEnabled = jobFlag;
+      } else if (typeof intFlag === 'boolean') {
+        isScreenerEnabled = intFlag;
+      }
+
+      if (!isScreenerEnabled) {
+        const disabledJobOrMatch = jobOrMatch?.job
+          ? { ...jobOrMatch, job: { ...targetJob, enableScreenerQuestions: false } }
+          : { ...targetJob, enableScreenerQuestions: false };
+        await handleApplyToJob(disabledJobOrMatch, {});
+        return;
+      }
+
       const jobQ = jobSnap?.exists() ? jobSnap.data()?.screeningQuestions : null;
       const intQ = intSnap?.exists() ? intSnap.data()?.screeningQuestions : null;
       if (Array.isArray(jobQ) && jobQ.length > 0) {
@@ -2876,12 +2893,28 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       console.warn('Could not fetch questions from Firestore, checking in-memory:', err);
     }
 
+    if (!isScreenerEnabled) {
+      const disabledJobOrMatch = jobOrMatch?.job
+        ? { ...jobOrMatch, job: { ...targetJob, enableScreenerQuestions: false } }
+        : { ...targetJob, enableScreenerQuestions: false };
+      await handleApplyToJob(disabledJobOrMatch, {});
+      return;
+    }
+
     if (!questions || questions.length === 0) {
       if (Array.isArray(targetJob.screeningQuestions) && targetJob.screeningQuestions.length > 0) {
         questions = targetJob.screeningQuestions;
       } else {
         questions = generateDefaultScreeningQuestions(targetJob);
       }
+    }
+
+    if (!isScreenerEnabled) {
+      const disabledJobOrMatch = jobOrMatch?.job
+        ? { ...jobOrMatch, job: { ...targetJob, enableScreenerQuestions: false } }
+        : { ...targetJob, enableScreenerQuestions: false };
+      await handleApplyToJob(disabledJobOrMatch, {});
+      return;
     }
 
     if (!questions || questions.length === 0) {
@@ -2963,8 +2996,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     const jobId = targetJob.id;
     if (!jobId || appliedJobIds.includes(jobId) || applyingJobId === jobId) return;
 
-    // If screener answers not supplied, trigger Quick Apply modal first
-    if (!screenerAnswersMap) {
+    // If screener answers not supplied, trigger Quick Apply modal only if screener questions are enabled (or unknown)
+    if (!screenerAnswersMap && targetJob.enableScreenerQuestions !== false) {
       await openQuickApplyModal(matchOrJob);
       return;
     }
@@ -2974,7 +3007,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       const candidateEmail = (editForm.email || candidate?.email || autofetchedCandidate?.email || emailInput || '').trim().toLowerCase();
       const candidateName = (editForm.name || candidate?.name || autofetchedCandidate?.name || quickName || candidateEmail.split('@')[0] || 'Job Seeker').trim();
       const candidatePhone = (editForm.phone || candidate?.phone || autofetchedCandidate?.phone || quickPhone || '').trim();
-      let resumeUrl = candidate?.resumeUrl || autofetchedCandidate?.resumeUrl || '';
+      let resumeUrl = candidate?.resumeUrl || autofetchedCandidate?.resumeUrl || quickResumeUrl || '';
 
       // If user uploaded a new quick resume file
       if (quickResumeFile && !resumeUrl) {
@@ -2982,9 +3015,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           const uploadedUrl = await uploadToCloudinary(quickResumeFile, 'auto');
           if (uploadedUrl) {
             resumeUrl = uploadedUrl;
+            setQuickResumeUrl(uploadedUrl);
           }
         } catch (e) {
-          console.warn('Quick resume upload failed, proceeding anyway:', e);
+          try {
+            const fallbackUrl = await uploadToCloudinary(quickResumeFile, 'raw');
+            if (fallbackUrl) {
+              resumeUrl = fallbackUrl;
+              setQuickResumeUrl(fallbackUrl);
+            }
+          } catch (e2) {
+            console.warn('Quick resume upload failed, proceeding anyway:', e2);
+          }
         }
       }
 
@@ -2992,13 +3034,26 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       const jobTitle = targetJob.title || 'Job Opening';
 
       // Evaluate screening answers & calculate verified enhanced score
-      // Only evaluate against active/enabled questions (never evaluate against disabled questions)
-      const rawQuestions = (Array.isArray(targetJob.screeningQuestions) && targetJob.screeningQuestions.length > 0)
-        ? targetJob.screeningQuestions
-        : (quickApplyQuestions && quickApplyQuestions.length > 0 ? quickApplyQuestions : generateDefaultScreeningQuestions(targetJob));
+      // Only evaluate against active/enabled questions when screener questions are enabled
+      const isScreenerEnabled = targetJob.enableScreenerQuestions === true;
+      const resolvedScreenerAnswers = screenerAnswersMap || {};
+      const rawQuestions = isScreenerEnabled
+        ? ((Array.isArray(targetJob.screeningQuestions) && targetJob.screeningQuestions.length > 0)
+            ? targetJob.screeningQuestions
+            : (quickApplyQuestions && quickApplyQuestions.length > 0 ? quickApplyQuestions : generateDefaultScreeningQuestions(targetJob)))
+        : [];
       const activeQList = rawQuestions.filter(q => q.enabled !== false);
 
-      const screenerEvaluation = evaluateScreeningAnswers(activeQList, screenerAnswersMap, overallScore, targetJob);
+      const screenerEvaluation = isScreenerEnabled && activeQList.length > 0
+        ? evaluateScreeningAnswers(activeQList, resolvedScreenerAnswers, overallScore, targetJob)
+        : {
+            answers: [],
+            passedCount: 0,
+            totalCount: 0,
+            screenerScore: 0,
+            enhancedMatchScore: overallScore,
+            summary: 'Screener questions disabled for this role.',
+          };
       const finalMatchScore = screenerEvaluation.enhancedMatchScore;
       const finalMatchGrade = finalMatchScore >= 80 ? 'Exceptional Match' : finalMatchScore >= 60 ? 'Strong Match' : 'Potential Match';
 
@@ -3152,8 +3207,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         // Not in jobs collection, ignore
       }
 
-      // Establish candidate session if not yet active
-      if (!candidate && (candidateEmail || autofetchedCandidate)) {
+      // Establish candidate session only for registered/database candidates (external candidates should not be logged in)
+      if (!isExternalCandidate && !candidate && (candidateEmail || autofetchedCandidate)) {
         const activeSession = {
           id: candidate?.id || autofetchedCandidate?.id || `cand_${Date.now()}`,
           name: candidateName,
@@ -3192,6 +3247,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           jobTitle,
           company: targetJob.company || targetJob.companyName || 'Hiring Partner',
           jobId,
+          isExternalCandidate,
           hasInterview: targetJob.interviewMode === 'ai_video' || targetJob.interviewType === 'ai_video' || targetJob.hasAiInterview || targetJob.interviewMode === 'ai_audio'
         });
       }
@@ -4443,7 +4499,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
   // ── Floating Quick Apply Bar for Optimal Mobile/Viewport Visibility ──
   const renderFloatingQuickApplyBar = () => {
-    if (!targetJobId || !targetJobData || oneTapApplySuccess || useLegacyLogin || quickApplyJob) {
+    if (candidate || !targetJobId || !targetJobData || oneTapApplySuccess || useLegacyLogin || quickApplyJob) {
       return null;
     }
 
@@ -4482,7 +4538,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   ? 'Application Under Review'
                   : autofetchedCandidate
                     ? `Verified Profile (${autofetchedCandidate.name})`
-                    : 'Fast-Track Quick Apply'}
+                    : 'Job Application'}
               </span>
             </div>
             <div className="text-xs sm:text-sm font-black text-[#111215] dark:text-white truncate">
@@ -4508,9 +4564,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               type="button"
               onClick={handleFloatingApplyClick}
               disabled={isApplied}
-              className={`h-11 sm:h-12 px-5 sm:px-7 rounded-2xl font-black text-xs sm:text-sm shadow-md hover:shadow-xl transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 shrink-0 ${isApplied
+              className={`h-10 sm:h-11 px-4 sm:px-6 rounded-xl font-bold text-xs sm:text-sm shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-95 shrink-0 ${isApplied
                   ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 opacity-80 cursor-default'
-                  : 'bg-[#D4F82C] hover:bg-[#C2E820] text-[#111215] shadow-[0_4px_20px_rgba(212,248,44,0.35)]'
+                  : 'bg-[#111215] hover:bg-[#202227] text-white'
                 }`}
             >
               {isApplied ? (
@@ -4520,9 +4576,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                 </>
               ) : (
                 <>
-                  <Zap size={16} className="fill-[#111215]" />
-                  <span>Quick Apply</span>
-                  <ArrowRight size={16} />
+                  <span>Apply for Job</span>
+                  <ArrowRight size={15} className="text-[#D4F82C]" />
                 </>
               )}
             </button>
@@ -4610,15 +4665,15 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                 /* ── TARGETED JOB INVITE DOSSIER ── */
                 <>
                   <div>
-                    <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-[#D4F82C] text-[#111215] shadow-xs mb-3">
-                      <Zap size={14} className="fill-[#111215]" />
-                      Direct Job Invite • Quick Apply
+                    <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-white border border-[#E4E7DC] text-[#575A51] shadow-2xs mb-3">
+                      <Briefcase size={13} className="text-[#8FB305]" />
+                      Job Application
                     </div>
-                    <h1 className="text-3xl xl:text-4xl font-black tracking-tight text-[#111215] dark:text-white leading-[1.18]">
-                      Apply for <span className="underline decoration-[#D4F82C] decoration-4 underline-offset-4">{targetJobData?.title || 'Job Opening'}</span>
+                    <h1 className="text-3xl xl:text-4xl font-bold tracking-tight text-[#111215] dark:text-white leading-[1.18]">
+                      Apply for {targetJobData?.title || 'Job Opening'}
                     </h1>
                     <p className="mt-2 text-sm text-[#575A51] dark:text-neutral-400 leading-relaxed max-w-xl">
-                      You were invited by <strong>{targetJobData?.company || 'our hiring partner'}</strong>. Enter your email on the right to auto-fetch your verified ATS profile and complete Quick Apply.
+                      You are applying for <strong>{targetJobData?.title || 'this role'}</strong> at <strong>{targetJobData?.company || 'our hiring partner'}</strong>. Enter your email or mobile number on the right to continue.
                     </p>
                   </div>
 
@@ -4927,14 +4982,14 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
             <div className="lg:col-span-5 w-full space-y-4">
               {/* Mobile/Tablet Target Job Card (Visible on screens < lg) */}
               {targetJobId && targetJobData && (
-                <div className="lg:hidden p-4 sm:p-5 rounded-3xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 shadow-xl space-y-3 relative overflow-hidden">
+                <div className="lg:hidden p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 shadow-sm space-y-3 relative overflow-hidden">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-[#D4F82C] text-[#111215] mb-1.5 shadow-2xs">
-                        <Zap size={11} className="fill-[#111215]" />
-                        <span>Role Invitation #{targetJobData.accessCode || targetJobId}</span>
+                      <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-[#F8F9F5] border border-[#E4E7DC] text-[#575A51] mb-1.5">
+                        <Briefcase size={11} className="text-[#8FB305]" />
+                        <span>Role #{targetJobData.accessCode || targetJobId}</span>
                       </div>
-                      <h2 className="text-base sm:text-lg font-black text-[#111215] dark:text-white leading-snug truncate">
+                      <h2 className="text-base sm:text-lg font-bold text-[#111215] dark:text-white leading-snug truncate">
                         {targetJobData.title}
                       </h2>
                       <p className="text-xs text-[#73766C] dark:text-neutral-400 mt-0.5 flex items-center gap-1.5 truncate">
@@ -4949,8 +5004,8 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                       <button
                         type="button"
                         onClick={() => togglePlayAudio(targetJobData)}
-                        className="p-2 rounded-full bg-[#E4E7DC]/60 dark:bg-white/10 text-[#111215] dark:text-white hover:bg-[#D4F82C] transition-all cursor-pointer shadow-2xs"
-                        title="Listen to AI Audio JD"
+                        className="p-2 rounded-lg bg-[#F8F9F5] dark:bg-white/10 border border-[#E4E7DC] text-[#111215] dark:text-white hover:bg-[#E4E7DC]/50 transition-all cursor-pointer"
+                        title="Listen to Audio JD"
                       >
                         {playingJobId === targetJobData.id ? (
                           <VolumeX size={14} className="text-red-500 animate-pulse" />
@@ -4969,21 +5024,21 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                     </div>
                   </div>
 
-                  {/* Badges 2x2 */}
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="p-2 rounded-xl bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC]/60 dark:border-white/5 truncate">
-                      <span className="text-[9px] font-bold uppercase text-[#73766C] dark:text-neutral-400 block">Experience</span>
+                  {/* Experience & Salary Row (clean, no nested boxes) */}
+                  <div className="grid grid-cols-2 gap-3 pt-3 border-t border-[#E4E7DC]/70 dark:border-white/10 text-xs">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase text-[#73766C] dark:text-neutral-400 block">Experience</span>
                       <span className="font-bold text-[#111215] dark:text-white truncate block">{targetJobData.experience || 'Any'}</span>
                     </div>
-                    <div className="p-2 rounded-xl bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC]/60 dark:border-white/5 truncate">
-                      <span className="text-[9px] font-bold uppercase text-[#73766C] dark:text-neutral-400 block">Salary / CTC</span>
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold uppercase text-[#73766C] dark:text-neutral-400 block">Salary / CTC</span>
                       <span className="font-bold text-[#111215] dark:text-white truncate block">{targetJobData.salary || 'Competitive'}</span>
                     </div>
                   </div>
 
-                  {/* JD Excerpt with Expand or Modal */}
+                  {/* JD Excerpt (clean divider, no nested box) */}
                   {targetJobData.description && (
-                    <div className="p-3 rounded-2xl bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC]/60 dark:border-white/5 text-xs">
+                    <div className="pt-3 border-t border-[#E4E7DC]/70 dark:border-white/10 text-xs">
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C] dark:text-neutral-400 flex items-center gap-1">
                           <FileText size={11} className="text-[#8FB305] dark:text-[#D4F82C]" />
@@ -5015,10 +5070,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                 </div>
               )}
 
-              <div className="relative rounded-3xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 p-5 sm:p-7 shadow-2xl backdrop-blur-xl">
-
-                {/* Top Accent Strip */}
-                <div className="absolute top-0 left-1/2 -translate-x-1/2 h-1.5 w-24 bg-[#D4F82C] rounded-b-full"></div>
+              <div className="relative rounded-2xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 p-5 sm:p-7 shadow-sm">
 
                 {/* ─────────────────────────────────────────────────────────────
                     STATE A: SUCCESS CELEBRATION (After 1-Tap Apply clicked)
@@ -5032,13 +5084,21 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                     <div>
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#8FB305] dark:text-[#D4F82C] px-3 py-1 rounded-full bg-[#D4F82C]/15 border border-[#8FB305]/30 mb-2">
                         <Sparkles size={13} />
-                        Quick Application Confirmed!
+                        Application Confirmed!
                       </span>
                       <h2 className="text-2xl font-black text-[#111215] dark:text-white tracking-tight">
-                        Application Submitted! 🎉
+                        You Applied Successfully!
                       </h2>
                       <p className="mt-1.5 text-xs text-[#575A51] dark:text-neutral-300 leading-relaxed">
-                        Hi <strong>{oneTapApplySuccess.candidateName}</strong>, your application for <strong>{oneTapApplySuccess.jobTitle}</strong> at <strong>{oneTapApplySuccess.company}</strong> has been registered directly with the recruitment desk.
+                        {oneTapApplySuccess.isExternalCandidate ? (
+                          <>
+                            Hi <strong>{oneTapApplySuccess.candidateName}</strong>, your application for <strong>{oneTapApplySuccess.jobTitle}</strong> has been submitted successfully. If your profile matches our requirements, we will contact you soon.
+                          </>
+                        ) : (
+                          <>
+                            Hi <strong>{oneTapApplySuccess.candidateName}</strong>, your application for <strong>{oneTapApplySuccess.jobTitle}</strong> at <strong>{oneTapApplySuccess.company}</strong> has been registered directly with the recruitment desk.
+                          </>
+                        )}
                       </p>
                     </div>
 
@@ -5050,17 +5110,30 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                     </div>
 
                     <div className="space-y-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          // Already authenticated in state/localStorage, refresh into dashboard view
-                          window.location.href = '/candidate';
-                        }}
-                        className="w-full h-11 rounded-2xl bg-[#111215] hover:bg-[#202227] dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-[#111215] font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
-                      >
-                        <span>Go to My Candidate Portal</span>
-                        <ArrowRight size={14} />
-                      </button>
+                      {oneTapApplySuccess.isExternalCandidate ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            window.location.href = '/active-jobs';
+                          }}
+                          className="w-full h-11 rounded-2xl bg-[#111215] hover:bg-[#202227] dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-[#111215] font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <span>Browse Other Active Jobs</span>
+                          <ArrowRight size={14} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            // Already authenticated in state/localStorage, refresh into dashboard view
+                            window.location.href = '/candidate';
+                          }}
+                          className="w-full h-11 rounded-2xl bg-[#111215] hover:bg-[#202227] dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-[#111215] font-bold text-xs shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <span>Go to My Candidate Portal</span>
+                          <ArrowRight size={14} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : targetJobId && !useLegacyLogin ? (
@@ -5070,20 +5143,20 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   <div>
                     {/* Header */}
                     <div className="mb-5">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-widest text-[#73766C] dark:text-neutral-400 mb-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#D4F82C]"></span>
-                        Fast-Track Application
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-[#73766C] dark:text-neutral-400 mb-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#8FB305]"></span>
+                        Candidate Application
                       </span>
-                      <h2 className="text-2xl font-black tracking-tight text-[#111215] dark:text-white">
-                        Quick Apply
+                      <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-[#111215] dark:text-white">
+                        Apply for Job
                       </h2>
                       <p className="mt-1 text-xs text-[#575A51] dark:text-neutral-400">
-                        Enter your email below. We'll automatically fetch your profile from our talent vault for instant Quick Apply.
+                        Enter your email or mobile number below to verify your profile and submit your application.
                       </p>
                     </div>
 
-                    {/* Target Role Chip inside the Form */}
-                    <div className="mb-4 p-3 rounded-2xl bg-[#D4F82C]/15 dark:bg-[#D4F82C]/10 border border-[#8FB305]/30 dark:border-[#D4F82C]/20 flex items-center justify-between gap-3">
+                    {/* Target Role Chip inside the Form (desktop only; mobile already shows the job card above) */}
+                    <div className="hidden lg:flex mb-4 p-3 rounded-2xl bg-[#D4F82C]/15 dark:bg-[#D4F82C]/10 border border-[#8FB305]/30 dark:border-[#D4F82C]/20 items-center justify-between gap-3">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-8 h-8 rounded-xl bg-[#111215] text-[#D4F82C] flex items-center justify-center shrink-0 shadow-2xs">
                           <Briefcase size={15} />
@@ -5260,17 +5333,16 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                           <button
                             type="button"
                             onClick={() => openQuickApplyModal(targetJobData)}
-                            className="w-full h-12 rounded-2xl bg-[#D4F82C] hover:bg-[#C2E820] text-[#111215] font-black text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+                            className="w-full h-11 rounded-xl bg-[#111215] hover:bg-[#202227] text-white font-bold text-xs sm:text-sm shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer"
                           >
-                            <Zap size={16} className="fill-[#111215]" />
-                            <span>Quick Apply</span>
-                            <ArrowRight size={16} />
+                            <span>Apply for Job</span>
+                            <ArrowRight size={15} className="text-[#D4F82C]" />
                           </button>
                         )}
                       </div>
                     ) : autofetchNotFound && emailInput && (emailInput.includes('@') || emailInput.replace(/\D/g, '').length >= 7) ? (
-                      /* ── Sub-Scenario 2: Profile not found in vault -> External Candidate Registration ── */
-                      <div className="p-4 rounded-2xl bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC] dark:border-white/10 space-y-3">
+                      /* ── Sub-Scenario 2: Profile not found in vault -> External Candidate Registration (flat on mobile) ── */
+                      <div className="pt-3 border-t border-[#E4E7DC] dark:border-white/10 lg:p-4 lg:rounded-2xl lg:bg-[#F8F9F5] lg:dark:bg-[#1D1F24] lg:border space-y-3">
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-xs font-bold text-[#111215] dark:text-white">
                             <Sparkles size={14} className="text-[#8FB305] dark:text-[#D4F82C]" />
@@ -5422,26 +5494,25 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
                         <button
                           type="button"
-                          disabled={!quickName.trim() || (!quickPhone.trim() && !quickEmail.trim()) || !quickLocation.trim() || !quickEducation.trim() || quickExperience === ''}
+                          disabled={isUploadingQuickResume || !quickName.trim() || (!quickPhone.trim() && !quickEmail.trim()) || !quickLocation.trim() || !quickEducation.trim() || quickExperience === ''}
                           onClick={() => openQuickApplyModal(targetJobData)}
-                          className="w-full h-11 rounded-2xl bg-[#D4F82C] hover:bg-[#C2E820] text-[#111215] font-black text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
+                          className="w-full h-11 rounded-xl bg-[#111215] hover:bg-[#202227] text-white font-bold text-xs shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
                         >
-                          <Zap size={14} className="fill-[#111215]" />
-                          <span>Quick Apply</span>
-                          <ArrowRight size={14} />
+                          <span>{isUploadingQuickResume ? 'Uploading Resume...' : 'Apply for Job'}</span>
+                          <ArrowRight size={14} className="text-[#D4F82C]" />
                         </button>
                       </div>
                     ) : (
-                      /* ── Sub-Scenario 3: Initial Empty State ── */
-                      <div className="p-4 rounded-2xl bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC] dark:border-white/10 text-center space-y-2">
-                        <div className="w-10 h-10 mx-auto rounded-2xl bg-white dark:bg-[#15161A] text-[#8FB305] dark:text-[#D4F82C] flex items-center justify-center font-bold">
-                          <Sparkles size={20} />
+                      /* ── Sub-Scenario 3: Initial Empty State (flat on mobile) ── */
+                      <div className="pt-3 border-t border-[#E4E7DC] dark:border-white/10 lg:p-4 lg:rounded-2xl lg:bg-[#F8F9F5] lg:dark:bg-[#1D1F24] lg:border text-center space-y-2">
+                        <div className="w-9 h-9 mx-auto rounded-xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] text-[#575A51] dark:text-[#D4F82C] flex items-center justify-center font-bold">
+                          <Briefcase size={17} />
                         </div>
                         <p className="text-xs font-bold text-[#111215] dark:text-white">
-                          Type your email or contact number to unlock Quick Apply
+                          Enter your email or mobile number to continue
                         </p>
                         <p className="text-[11px] text-[#73766C] dark:text-neutral-400">
-                          Your resume, contact details, and skill match will be automatically verified from our talent vault.
+                          Your profile and resume will be loaded automatically if already registered.
                         </p>
                         <button
                           type="button"
@@ -5449,11 +5520,10 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                             const inputEl = (document.getElementById('quick-apply-email-input') as HTMLInputElement) || document.querySelector<HTMLInputElement>('input[type="text"]');
                             inputEl?.focus();
                           }}
-                          className="w-full h-11 rounded-2xl bg-[#D4F82C] hover:bg-[#C2E820] text-[#111215] font-black text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer mt-2"
+                          className="w-full h-11 rounded-xl bg-[#111215] hover:bg-[#202227] text-white font-bold text-xs shadow-sm transition-all flex items-center justify-center gap-2 cursor-pointer mt-2"
                         >
-                          <Zap size={14} className="fill-[#111215]" />
-                          <span>Quick Apply to Job</span>
-                          <ArrowRight size={14} />
+                          <span>Apply for Job</span>
+                          <ArrowRight size={14} className="text-[#D4F82C]" />
                         </button>
                       </div>
                     )}
@@ -5481,7 +5551,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8FB305] dark:text-[#D4F82C] mb-4 hover:underline cursor-pointer"
                       >
                         <ArrowLeft size={13} />
-                        <span>Back to Quick Apply</span>
+                        <span>Back to Job Application</span>
                       </button>
                     )}
 
@@ -5760,9 +5830,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                       : activeTab === 'assessment-results'
                         ? 'Assessment Results & Scorecards'
                         : activeTab === 'matches'
-                          ? 'Matched Opportunities'
+                          ? 'All Jobs'
                           : activeTab === 'resume'
-                            ? 'My Resume & CV'
+                            ? 'Documents'
                             : 'Profile & Skills'}
               </span>
             </span>
@@ -5890,7 +5960,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   >
                     <span className="flex items-center gap-2">
                       <Sparkles size={14} />
-                      <span>Matched Roles</span>
+                      <span>All Jobs</span>
                     </span>
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10">
                       {matchedJobs.length}
@@ -5899,7 +5969,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
                   <button
                     type="button"
-                    onClick={() => goToTab('applied')}
+                    onClick={() => goToTab('applied', 'all')}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all cursor-pointer ${activeTab === 'applied'
                         ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215]'
                         : 'hover:bg-[#F8F9F5] dark:hover:bg-white/5 text-[#575A51] dark:text-neutral-300'
@@ -5907,44 +5977,12 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   >
                     <span className="flex items-center gap-2">
                       <Briefcase size={14} />
-                      <span>My Applications</span>
+                      <span>Applied Jobs</span>
                     </span>
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-black/10 dark:bg-white/10">
                       {myApplicationsList.length}
                     </span>
                   </button>
-
-                  {isTrialActive && (
-                  <>
-                  <button
-                    type="button"
-                    onClick={() => goToTab('assessments')}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all cursor-pointer ${activeTab === 'assessments'
-                        ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215]'
-                        : 'hover:bg-[#F8F9F5] dark:hover:bg-white/5 text-[#575A51] dark:text-neutral-300'
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <FileCheck size={14} />
-                      <span>Skill Assessments</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => goToTab('assessment-results')}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl transition-all cursor-pointer ${activeTab === 'assessment-results'
-                        ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215]'
-                        : 'hover:bg-[#F8F9F5] dark:hover:bg-white/5 text-[#575A51] dark:text-neutral-300'
-                      }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Award size={14} />
-                      <span>Assessment Results</span>
-                    </span>
-                  </button>
-                  </>
-                  )}
 
                   <button
                     type="button"
@@ -5956,7 +5994,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   >
                     <span className="flex items-center gap-2">
                       <FileText size={14} />
-                      <span>My Resume CV</span>
+                      <span>Documents</span>
                     </span>
                     <span className="text-[10px] text-[#8FB305] font-bold">
                       {candidate?.resumeUrl ? 'Active' : 'Missing'}
@@ -6025,7 +6063,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               <span className="text-xs truncate">Dashboard</span>
             </button>
 
-            {/* Item 1: Matched Jobs (Directly after Dashboard) */}
+            {/* Item 1: All Jobs (Directly after Dashboard) */}
             <button
               type="button"
               onClick={() => goToTab('matches')}
@@ -6041,89 +6079,29 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   }`}
                 strokeWidth={1.8}
               />
-              <span className="text-xs truncate">Matched Jobs</span>
+              <span className="text-xs truncate">All Jobs</span>
             </button>
 
-            {/* Item 2: Applications */}
+            {/* Item 2: Applied Jobs */}
             <button
               type="button"
               onClick={() => goToTab('applied', 'all')}
-              className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-all duration-150 active:scale-[0.98] select-none cursor-pointer ${activeTab === 'applied' && appliedStageFilter === 'all'
+              className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-all duration-150 active:scale-[0.98] select-none cursor-pointer ${activeTab === 'applied'
                   ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] font-bold shadow-xs'
                   : 'text-[#575A51] dark:text-neutral-400 hover:bg-[#F8F9F5] dark:hover:bg-white/5 hover:text-[#111215] dark:hover:text-white font-medium'
                 }`}
             >
               <Briefcase
-                className={`size-4 shrink-0 transition-colors ${activeTab === 'applied' && appliedStageFilter === 'all'
+                className={`size-4 shrink-0 transition-colors ${activeTab === 'applied'
                     ? 'text-[#D4F82C] dark:text-[#111215]'
                     : 'text-[#73766C] group-hover:text-[#111215] dark:group-hover:text-white'
                   }`}
                 strokeWidth={1.8}
               />
-              <span className="text-xs truncate">Applications</span>
+              <span className="text-xs truncate">Applied Jobs</span>
             </button>
 
-            {/* Item 3: Shortlisted Rounds */}
-            <button
-              type="button"
-              onClick={() => goToTab('applied', 'shortlisted')}
-              className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-all duration-150 active:scale-[0.98] select-none cursor-pointer ${activeTab === 'applied' && appliedStageFilter === 'shortlisted'
-                  ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] font-bold shadow-xs'
-                  : 'text-[#575A51] dark:text-neutral-400 hover:bg-[#F8F9F5] dark:hover:bg-white/5 hover:text-[#111215] dark:hover:text-white font-medium'
-                }`}
-            >
-              <Calendar
-                className={`size-4 shrink-0 transition-colors ${activeTab === 'applied' && appliedStageFilter === 'shortlisted'
-                    ? 'text-[#D4F82C] dark:text-[#111215]'
-                    : 'text-[#73766C] group-hover:text-[#111215] dark:group-hover:text-white'
-                  }`}
-                strokeWidth={1.8}
-              />
-              <span className="text-xs truncate">Shortlisted</span>
-            </button>
-
-            {/* Item 4 & 5: Assessments (Free Trial Only) */}
-            {isTrialActive && (
-            <>
-            <button
-              type="button"
-              onClick={() => goToTab('assessments')}
-              className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-all duration-150 active:scale-[0.98] select-none cursor-pointer ${activeTab === 'assessments'
-                  ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] font-bold shadow-xs'
-                  : 'text-[#575A51] dark:text-neutral-400 hover:bg-[#F8F9F5] dark:hover:bg-white/5 hover:text-[#111215] dark:hover:text-white font-medium'
-                }`}
-            >
-              <FileCheck
-                className={`size-4 shrink-0 transition-colors ${activeTab === 'assessments'
-                    ? 'text-[#D4F82C] dark:text-[#111215]'
-                    : 'text-[#73766C] group-hover:text-[#111215] dark:group-hover:text-white'
-                  }`}
-                strokeWidth={1.8}
-              />
-              <span className="text-xs truncate">Assessments</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => goToTab('assessment-results')}
-              className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-all duration-150 active:scale-[0.98] select-none cursor-pointer ${activeTab === 'assessment-results'
-                  ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] font-bold shadow-xs'
-                  : 'text-[#575A51] dark:text-neutral-400 hover:bg-[#F8F9F5] dark:hover:bg-white/5 hover:text-[#111215] dark:hover:text-white font-medium'
-                }`}
-            >
-              <Award
-                className={`size-4 shrink-0 transition-colors ${activeTab === 'assessment-results'
-                    ? 'text-[#D4F82C] dark:text-[#111215]'
-                    : 'text-[#73766C] group-hover:text-[#111215] dark:group-hover:text-white'
-                  }`}
-                strokeWidth={1.8}
-              />
-              <span className="text-xs truncate">Assessment Results</span>
-            </button>
-            </>
-            )}
-
-            {/* Item 4: My Resume */}
+            {/* Item 4: Documents */}
             <button
               type="button"
               onClick={() => goToTab('resume')}
@@ -6139,7 +6117,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   }`}
                 strokeWidth={1.8}
               />
-              <span className="text-xs truncate">My Resume</span>
+              <span className="text-xs truncate">Documents</span>
             </button>
 
             {/* Item 5: Edit Profile & Skills */}
@@ -6190,89 +6168,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         {/* ── Main Content Column (Natural Page Scrolling without Trapped Containers) ── */}
         <div className="flex min-w-0 flex-1 flex-col">
           <main className="w-full bg-[#F8F9F5] dark:bg-[#0D0E11] p-4 sm:p-6 lg:p-8 space-y-6 flex-grow">
-            {/* ── Direct Job Invitation Dossier Banner (When URL has ?job=...) ── */}
-            {targetJobId && targetJobData && (
-              <div className="p-4 sm:p-6 rounded-3xl bg-gradient-to-br from-[#D4F82C]/20 via-white to-white dark:from-[#D4F82C]/10 dark:via-[#15161A] dark:to-[#15161A] border-2 border-[#D4F82C] shadow-xl relative overflow-hidden">
-                <div className="absolute top-0 right-0 w-64 h-64 bg-[#D4F82C]/10 rounded-full blur-3xl pointer-events-none" />
-                <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black bg-[#D4F82C] text-[#111215] shadow-xs">
-                        <Zap size={13} className="fill-[#111215]" />
-                        <span>Target Role Invitation • #{targetJobData.accessCode || targetJobId}</span>
-                      </span>
-                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#E4E7DC] dark:bg-white/10 text-[#575A51] dark:text-neutral-300">
-                        {targetJobData.employmentType || 'Full-Time'}
-                      </span>
-                    </div>
-                    <h2 className="text-xl sm:text-2xl font-black text-[#111215] dark:text-white truncate">
-                      {targetJobData.title}
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#575A51] dark:text-neutral-300 font-medium">
-                      <span className="flex items-center gap-1">
-                        <Building2 size={13} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                        <strong>{targetJobData.company}</strong>
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <MapPin size={13} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                        {targetJobData.location}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <Clock size={13} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                        {targetJobData.experience}
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <TrendingUp size={13} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                        {targetJobData.salary}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => togglePlayAudio(targetJobData)}
-                      className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#E4E7DC]/60 dark:bg-white/10 text-[#111215] dark:text-white hover:bg-[#D4F82C] hover:text-[#111215] transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                      title="Listen to AI Audio JD"
-                    >
-                      {playingJobId === targetJobData.id ? (
-                        <VolumeX size={14} className="text-red-500 animate-pulse" />
-                      ) : (
-                        <Volume2 size={14} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                      )}
-                      <span>Audio JD</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowTargetJdModal(true)}
-                      className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-[#1D1F24] border border-[#E4E7DC] dark:border-white/10 text-[#111215] dark:text-white hover:bg-[#F8F9F5] dark:hover:bg-white/10 transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
-                    >
-                      <FileText size={14} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                      <span>View Full JD</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleApplyToJob(targetJobData)}
-                      disabled={appliedJobIds.includes(targetJobData.id)}
-                      className="px-5 py-2 rounded-xl text-xs font-black bg-[#D4F82C] hover:bg-[#C2E820] text-[#111215] transition-all flex items-center gap-1.5 cursor-pointer shadow-md disabled:opacity-50"
-                    >
-                      {appliedJobIds.includes(targetJobData.id) ? (
-                        <>
-                          <CheckCircle2 size={14} className="text-emerald-800" />
-                          <span>Applied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Zap size={14} className="fill-[#111215]" />
-                          <span>Quick Apply</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Global Notifications */}
             {applySuccessMsg && (
               <div className="p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-between gap-3 shadow-sm animate-in fade-in">
@@ -6300,143 +6195,70 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
             {/* ── TAB 0: DASHBOARD (Metrics + Quick Action Hub - ONLY on Dashboard) ── */}
             {activeTab === 'dashboard' && (
-              <div className="space-y-6 animate-in fade-in duration-200">
-                {/* ── ATS Editorial Header ── */}
-                <section className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-[#E4E7DC] dark:border-white/10 pb-6">
+              <div className="space-y-5 animate-in fade-in duration-200">
+                {/* ── Clean Sober Header ── */}
+                <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-[#E4E7DC] pb-5">
                   <div>
-                    <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] px-3 py-1 text-[11px] font-semibold tracking-wider uppercase text-[#575A51] dark:text-neutral-400 shadow-xs">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#8FB305] animate-pulse" />
-                      01 • CANDIDATE DESK • DASHBOARD
-                    </div>
-                    <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215] dark:text-white">
+                    <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">
                       Welcome back, {candidateDisplayName}
                     </h1>
-                    <p className="mt-1 text-sm text-[#575A51] dark:text-neutral-400">
-                      Track your job applications, interview rounds, and personalized matches in real time.
+                    <p className="mt-1 text-xs sm:text-sm text-[#575A51]">
+                      Track your job applications, interview rounds, and open roles.
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                    {candidate?.enrollmentNumber && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] text-[#D4F82C] px-3 py-2 text-xs font-mono font-bold">
+                  {candidate?.enrollmentNumber && (
+                    <div className="shrink-0">
+                      <span className="inline-flex items-center rounded-lg border border-[#E4E7DC] bg-white px-3 py-1.5 text-xs font-mono font-semibold text-[#111215]">
                         ID: {candidate.enrollmentNumber}
                       </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const pdfBlob = generateRegistrationReceiptPdf(candidate);
-                        const url = URL.createObjectURL(pdfBlob);
-                        setReceiptPdfUrl(url);
-                        setShowReceiptModal(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#111215] dark:text-white shadow-xs transition-colors hover:bg-[#F8F9F5] dark:hover:bg-white/10 cursor-pointer"
-                    >
-                      <FileText size={14} className="text-emerald-600" />
-                      <span>Registration Receipt</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => goToTab('matches')}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] dark:bg-[#D4F82C] px-4 py-2.5 text-xs font-semibold text-white dark:text-[#111215] shadow-xs transition-colors hover:bg-[#202227] cursor-pointer"
-                    >
-                      <Sparkles size={14} className="text-[#D4F82C] dark:text-[#111215]" />
-                      <span>Explore Matches</span>
-                    </button>
-                    <label className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-white/5 px-4 py-2.5 text-xs font-semibold text-[#111215] dark:text-white shadow-xs transition-colors hover:bg-[#F8F9F5] dark:hover:bg-white/10 cursor-pointer">
-                      <UploadCloud size={14} className="text-[#8FB305]" />
-                      <span>{isUploadingResume ? 'Uploading…' : 'Upload CV'}</span>
-                      <input
-                        type="file"
-                        accept=".pdf,.doc,.docx"
-                        disabled={isUploadingResume}
-                        onChange={handleUploadNewResume}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
+                    </div>
+                  )}
                 </section>
 
-                {/* ── Open to Apply & Immediate Hiring Radar Banner ── */}
-                <section
-                  className={`p-4 sm:p-5 rounded-3xl border transition-all duration-200 shadow-xs ${
-                    isOpenToApply
-                      ? 'bg-gradient-to-r from-emerald-500/10 via-[#D4F82C]/10 to-transparent border-emerald-500/30 dark:border-emerald-500/20'
-                      : 'bg-[#F8F9F5] dark:bg-white/5 border-[#E4E7DC] dark:border-white/10'
-                  }`}
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-start gap-3.5">
-                      <div
-                        className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 transition-all ${
-                          isOpenToApply
-                            ? 'bg-emerald-600 dark:bg-[#D4F82C] text-white dark:text-[#111215] shadow-sm'
-                            : 'bg-[#E4E7DC] dark:bg-white/10 text-[#73766C] dark:text-neutral-400'
-                        }`}
-                      >
-                        <Zap size={20} className={isOpenToApply ? 'fill-current animate-pulse' : ''} />
+                {/* ── Simple Sober Open to Apply Card ── */}
+                <section className="p-4 rounded-2xl border border-[#E4E7DC] bg-white shadow-2xs">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-sm font-bold text-[#111215]">
+                          Open to Apply
+                        </h3>
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                            isOpenToApply
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-[#F8F9F5] text-[#575A51] border border-[#E4E7DC]'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${isOpenToApply ? 'bg-emerald-500' : 'bg-[#73766C]'}`} />
+                          {isOpenToApply ? 'Active' : 'Paused'}
+                        </span>
                       </div>
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-base sm:text-lg font-black text-[#111215] dark:text-white tracking-tight">
-                            Open to Apply & Direct Recruiter Matching
-                          </h3>
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                              isOpenToApply
-                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/50'
-                                : 'bg-neutral-200 text-neutral-700 dark:bg-white/10 dark:text-neutral-400'
-                            }`}
-                          >
-                            <span
-                              className={`w-2 h-2 rounded-full ${
-                                isOpenToApply ? 'bg-emerald-500 animate-ping' : 'bg-neutral-400'
-                              }`}
-                            />
-                            {isOpenToApply ? 'Active • Recruiter Visible' : 'Paused'}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs sm:text-sm text-[#575A51] dark:text-neutral-400 max-w-2xl leading-relaxed">
-                          {isOpenToApply
-                            ? 'Top tech recruiters and AI headhunters can discover your profile, bypass initial screening filters, and send instant interview invitations for roles matching your skills.'
-                            : 'Your profile is currently hidden from outbound recruiter discovery. Toggle ON to receive direct interview invites from verified hiring partners.'}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2 mt-2.5">
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white/80 dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[#111215] dark:text-neutral-300">
-                            ⚡ Instant AI Job Matching
-                          </span>
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white/80 dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[#111215] dark:text-neutral-300">
-                            🎯 1-Tap Direct Apply
-                          </span>
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-white/80 dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[#111215] dark:text-neutral-300">
-                            🛡️ Privacy Protected
-                          </span>
-                        </div>
-                      </div>
+                      <p className="mt-0.5 text-xs text-[#575A51]">
+                        {isOpenToApply
+                          ? 'Your profile is visible to recruiters for matching job openings.'
+                          : 'Your profile is paused from outbound recruiter discovery.'}
+                      </p>
                     </div>
 
-                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#E4E7DC]/60 dark:border-white/5">
-                      <button
-                        type="button"
-                        disabled={isTogglingOpenToApply}
-                        onClick={() => handleToggleOpenToApply(!isOpenToApply)}
-                        className={`relative inline-flex h-8 w-14 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                          isOpenToApply ? 'bg-emerald-600 dark:bg-[#D4F82C]' : 'bg-neutral-300 dark:bg-white/20'
+                    <button
+                      type="button"
+                      disabled={isTogglingOpenToApply}
+                      onClick={() => handleToggleOpenToApply(!isOpenToApply)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                        isOpenToApply ? 'bg-[#111215]' : 'bg-[#D5D9CC]'
+                      }`}
+                      role="switch"
+                      aria-checked={isOpenToApply}
+                      aria-label="Toggle Open to Apply Status"
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                          isOpenToApply ? 'translate-x-5' : 'translate-x-0'
                         }`}
-                        role="switch"
-                        aria-checked={isOpenToApply}
-                        aria-label="Toggle Open to Apply Status"
-                      >
-                        <span
-                          className={`pointer-events-none inline-block h-7 w-7 transform rounded-full bg-white dark:bg-[#111215] shadow-lg ring-0 transition duration-200 ease-in-out ${
-                            isOpenToApply ? 'translate-x-6' : 'translate-x-0'
-                          }`}
-                        />
-                      </button>
-                      <span className="text-[11px] font-bold text-[#73766C] dark:text-neutral-400">
-                        {isOpenToApply ? 'Open to Apply ON' : 'Open to Apply OFF'}
-                      </span>
-                    </div>
+                      />
+                    </button>
                   </div>
                 </section>
 
@@ -8330,6 +8152,61 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
             })()}
             {activeTab === 'resume' && (
               <div className="space-y-6">
+                {/* Registration Receipt Card */}
+                <div className="p-5 sm:p-6 rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-2xl bg-[#F8F9F5] border border-[#E4E7DC] text-[#111215] flex items-center justify-center shrink-0">
+                      <Receipt size={22} />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-base font-bold text-[#111215] dark:text-white">Registration Receipt</h3>
+                        {candidate?.enrollmentNumber && (
+                          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold bg-[#F8F9F5] border border-[#E4E7DC] text-[#111215]">
+                            {candidate.enrollmentNumber}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#575A51] dark:text-neutral-400 mt-0.5">
+                        View or download your official SRK registration & payment receipt PDF.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pdfBlob = generateRegistrationReceiptPdf(candidate);
+                        const url = URL.createObjectURL(pdfBlob);
+                        setReceiptPdfUrl(url);
+                        setShowReceiptModal(true);
+                      }}
+                      className="px-4 py-2 rounded-full text-xs font-bold border border-[#E4E7DC] bg-white hover:bg-[#F8F9F5] text-[#111215] flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                    >
+                      <Eye size={14} />
+                      <span>View Receipt</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pdfBlob = generateRegistrationReceiptPdf(candidate);
+                        const url = URL.createObjectURL(pdfBlob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `SRK_Receipt_${candidate?.enrollmentNumber || candidate?.name || 'Candidate'}.pdf`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                      }}
+                      className="px-4 py-2 rounded-full text-xs font-bold bg-[#111215] hover:bg-[#202227] !text-white flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+                    >
+                      <Download size={14} />
+                      <span>Download PDF</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Resume Hero & Quick Actions */}
                 <div className="p-6 sm:p-8 rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] shadow-xs">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
@@ -9552,7 +9429,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               </span>
             )}
           </div>
-          <span className="text-[10px] mt-0.5 tracking-tight">Matches</span>
+          <span className="text-[10px] mt-0.5 tracking-tight">All Jobs</span>
         </button>
 
         {/* Applied */}
@@ -9578,21 +9455,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           <span className="text-[10px] mt-0.5 tracking-tight">Applied</span>
         </button>
 
-        {/* Assessments (Free Trial Only) */}
-        {isTrialActive && (
-        <button
-          type="button"
-          onClick={() => goToTab('assessments')}
-          className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-all cursor-pointer relative ${activeTab === 'assessments' || activeTab === 'assessment-results'
-              ? 'text-emerald-600 dark:text-emerald-400 font-bold scale-105'
-              : 'text-slate-500 dark:text-slate-400'
-            }`}
-        >
-          <FileCheck size={20} />
-          <span className="text-[10px] mt-0.5 tracking-tight">Tests</span>
-        </button>
-        )}
-
         {/* Resume */}
         <button
           type="button"
@@ -9608,7 +9470,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-black" />
             )}
           </div>
-          <span className="text-[10px] mt-0.5 tracking-tight">Resume</span>
+          <span className="text-[10px] mt-0.5 tracking-tight">Documents</span>
         </button>
 
         {/* Edit Profile */}

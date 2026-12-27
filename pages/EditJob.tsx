@@ -197,6 +197,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
     strictLocationMatch: false,
     strictEducationMatch: false,
     strictExperienceMatch: false,
+    enableScreenerQuestions: false,
     strictness: 'Low',
     entryBy: '',
     status: 'Active',
@@ -485,6 +486,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
             strictLocationMatch: sourceData.strictLocationMatch ?? false,
             strictEducationMatch: sourceData.strictEducationMatch ?? false,
             strictExperienceMatch: sourceData.strictExperienceMatch ?? false,
+            enableScreenerQuestions: sourceData.enableScreenerQuestions ?? false,
             strictness: sourceData.strictness || 'Low',
             entryBy: resolvedEntryBy,
             status: sourceData.status || 'Active',
@@ -691,6 +693,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
         strictLocationMatch: formData.strictLocationMatch,
         strictEducationMatch: formData.strictEducationMatch,
         strictExperienceMatch: formData.strictExperienceMatch,
+        enableScreenerQuestions: formData.enableScreenerQuestions,
         strictness: formData.strictness,
         entryBy: formData.entryBy,
         status: formData.status,
@@ -735,6 +738,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
         strictLocationMatch: formData.strictLocationMatch,
         strictEducationMatch: formData.strictEducationMatch,
         strictExperienceMatch: formData.strictExperienceMatch,
+        enableScreenerQuestions: formData.enableScreenerQuestions,
         strictness: formData.strictness,
         entryBy: formData.entryBy,
         status: formData.status,
@@ -1344,6 +1348,33 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
                       ))}
                     </div>
                   )}
+                </div>
+              </section>
+
+              {/* Quick Apply Screener Questions Toggle */}
+              <section className="rounded-[8px] border border-gray-200 dark:border-white/[0.11] bg-white dark:bg-[#0a0a0a] p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900 dark:text-white">Quick Apply Screener Questions</h3>
+                    <p className="text-xs text-gray-500 dark:text-[#8f8f8f] mt-0.5">
+                      When enabled, candidates must answer pre-screening questions before submitting their application. When off, applications submit directly.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={formData.enableScreenerQuestions}
+                    onClick={() => setFormData((prev) => ({ ...prev, enableScreenerQuestions: !prev.enableScreenerQuestions }))}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      formData.enableScreenerQuestions ? 'bg-gray-900 dark:bg-white' : 'bg-gray-200 dark:bg-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white dark:bg-[#0a0a0a] shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        formData.enableScreenerQuestions ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
                 </div>
               </section>
             </div>

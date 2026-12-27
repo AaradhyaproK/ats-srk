@@ -78,6 +78,34 @@ interface BulkFileItem {
   error?: string;
 }
 
+const normalizeTenDigitMobile = (raw?: string): string => {
+  if (!raw) return '';
+  let digits = String(raw).replace(/\D/g, '');
+  if (digits.startsWith('0091') && digits.length >= 14) digits = digits.slice(4);
+  else if (digits.startsWith('91') && digits.length >= 12) digits = digits.slice(2);
+  else if (digits.startsWith('0') && digits.length >= 11) digits = digits.replace(/^0+/, '');
+  if (digits.length > 10) digits = digits.slice(-10);
+  return digits;
+};
+
+const toMonthlySalary = (amountStr: string, period: 'Per Month' | 'Per Year'): number => {
+  const num = parseFloat(String(amountStr || '').replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return period === 'Per Year' ? Math.round(num / 12) : Math.round(num);
+};
+
+const formatStructuredSalary = (
+  amountStr: string,
+  type: 'CTC' | 'In-Hand',
+  period: 'Per Month' | 'Per Year'
+): string => {
+  const num = parseFloat(String(amountStr || '').replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(num) || num <= 0) return '';
+  const formatted = num.toLocaleString('en-IN');
+  const unit = period === 'Per Year' ? 'Year' : 'Month';
+  return `₹${formatted} / ${unit} (${type})`;
+};
+
 export const AddCandidate: React.FC = () => {
   const { user, userProfile } = useAuth();
   const messageBox = useMessageBox();
@@ -125,7 +153,13 @@ export const AddCandidate: React.FC = () => {
     otherCourses: '',
     noticePeriod: 'Immediate',
     currentSalary: '',
+    currentSalaryAmount: '',
+    currentSalaryType: 'In-Hand' as 'CTC' | 'In-Hand',
+    currentSalaryPeriod: 'Per Month' as 'Per Month' | 'Per Year',
     expectedSalary: '',
+    expectedSalaryAmount: '',
+    expectedSalaryType: 'In-Hand' as 'CTC' | 'In-Hand',
+    expectedSalaryPeriod: 'Per Month' as 'Per Month' | 'Per Year',
     referenceGivenBy: '',
     registrationAmount: '',
     paymentMode: 'Cash',
@@ -190,10 +224,18 @@ export const AddCandidate: React.FC = () => {
       }
 
       const initialEdu = profile.highestEducation || (Array.isArray(profile.education) && profile.education[0]?.degree) || '';
+      const normalizedPhone = normalizeTenDigitMobile(profile.phone);
+      const generatedEnrollNo = await generateUniqueEnrollmentNumber().catch(() => '');
 
       // Immediately populate form state so the recruiter sees extracted details in ~150ms!
       setParsedCandidate({
         ...profile,
+        phone: normalizedPhone,
+        enrollmentNumber: generatedEnrollNo,
+        currentSalaryType: 'In-Hand',
+        currentSalaryPeriod: 'Per Month',
+        expectedSalaryType: 'In-Hand',
+        expectedSalaryPeriod: 'Per Month',
         gender: 'Any', // Set manually by recruiter
         totalExperienceYears: '' as any, // Entered manually by recruiter
         location: '', // Selected manually by recruiter
@@ -265,6 +307,17 @@ export const AddCandidate: React.FC = () => {
       return;
     }
 
+    const cleanPhone = normalizeTenDigitMobile(parsedCandidate.phone);
+    if (cleanPhone && cleanPhone.length !== 10) {
+      messageBox.showError('Phone Number must be exact 10 digits (e.g. 9511779317).');
+      return;
+    }
+    const cleanWhatsapp = normalizeTenDigitMobile(parsedCandidate.whatsappNo);
+    if (cleanWhatsapp && cleanWhatsapp.length !== 10) {
+      messageBox.showError('WhatsApp Number must be exact 10 digits.');
+      return;
+    }
+
     setIsProcessing(true);
 
     try {
@@ -278,8 +331,15 @@ export const AddCandidate: React.FC = () => {
       }
 
       setProcessStep('Generating unique enrollment ID & saving candidate...');
-      const enrollmentNumber = await generateUniqueEnrollmentNumber();
+      const enrollmentNumber = (parsedCandidate.enrollmentNumber || '').trim() || (await generateUniqueEnrollmentNumber());
       const signatureToken = generateSignatureToken();
+      const curType = (parsedCandidate.currentSalaryType as 'CTC' | 'In-Hand') || 'In-Hand';
+      const curPeriod = (parsedCandidate.currentSalaryPeriod as 'Per Month' | 'Per Year') || 'Per Month';
+      const expType = (parsedCandidate.expectedSalaryType as 'CTC' | 'In-Hand') || 'In-Hand';
+      const expPeriod = (parsedCandidate.expectedSalaryPeriod as 'Per Month' | 'Per Year') || 'Per Month';
+      const formattedCurrentSalary = formatStructuredSalary(parsedCandidate.currentSalaryAmount || '', curType, curPeriod) || parsedCandidate.currentSalary || '';
+      const formattedExpectedSalary = formatStructuredSalary(parsedCandidate.expectedSalaryAmount || '', expType, expPeriod) || parsedCandidate.expectedSalary || '';
+
       const savedCandidateId = await saveResumeDumpCandidate({
         recruiterUID: recruiterUid,
         teamId: (userProfile as any)?.teamId || undefined,
@@ -291,6 +351,12 @@ export const AddCandidate: React.FC = () => {
         } : undefined,
         profile: {
           ...parsedCandidate,
+          phone: cleanPhone,
+          whatsappNo: cleanWhatsapp,
+          currentSalary: formattedCurrentSalary,
+          expectedSalary: formattedExpectedSalary,
+          currentSalaryMonthly: toMonthlySalary(parsedCandidate.currentSalaryAmount || '', curPeriod),
+          expectedSalaryMonthly: toMonthlySalary(parsedCandidate.expectedSalaryAmount || '', expPeriod),
           gender: parsedCandidate.gender || 'Any',
           totalExperienceYears:
             typeof parsedCandidate.totalExperienceYears === 'number'
@@ -350,6 +416,17 @@ export const AddCandidate: React.FC = () => {
       return;
     }
 
+    const cleanManualPhone = normalizeTenDigitMobile(manualForm.phone);
+    if (cleanManualPhone && cleanManualPhone.length !== 10) {
+      messageBox.showError('Phone Number must be exact 10 digits (e.g. 9511779317).');
+      return;
+    }
+    const cleanManualWhatsapp = normalizeTenDigitMobile(manualForm.whatsappNo);
+    if (cleanManualWhatsapp && cleanManualWhatsapp.length !== 10) {
+      messageBox.showError('WhatsApp Number must be exact 10 digits.');
+      return;
+    }
+
     setIsManualSaving(true);
     try {
       let resumeUrl = '';
@@ -384,8 +461,8 @@ export const AddCandidate: React.FC = () => {
       const profilePayload: ParsedResumeProfile = {
         name: manualForm.name.trim(),
         email: manualForm.email.trim(),
-        phone: manualForm.phone.trim(),
-        whatsappNo: manualForm.whatsappNo.trim(),
+        phone: cleanManualPhone,
+        whatsappNo: cleanManualWhatsapp,
         residentialAddress: manualForm.residentialAddress.trim(),
         reference1Name: manualForm.reference1Name.trim(),
         reference1Mobile: manualForm.reference1Mobile.trim(),
@@ -426,8 +503,16 @@ export const AddCandidate: React.FC = () => {
         keywords: skillsArray,
         linkedinUrl: '',
         portfolioUrl: '',
-        currentSalary: manualForm.currentSalary.trim(),
-        expectedSalary: manualForm.expectedSalary.trim(),
+        currentSalary: formatStructuredSalary(manualForm.currentSalaryAmount, manualForm.currentSalaryType, manualForm.currentSalaryPeriod) || manualForm.currentSalary.trim(),
+        currentSalaryAmount: manualForm.currentSalaryAmount.trim(),
+        currentSalaryType: manualForm.currentSalaryType,
+        currentSalaryPeriod: manualForm.currentSalaryPeriod,
+        currentSalaryMonthly: toMonthlySalary(manualForm.currentSalaryAmount, manualForm.currentSalaryPeriod),
+        expectedSalary: formatStructuredSalary(manualForm.expectedSalaryAmount, manualForm.expectedSalaryType, manualForm.expectedSalaryPeriod) || manualForm.expectedSalary.trim(),
+        expectedSalaryAmount: manualForm.expectedSalaryAmount.trim(),
+        expectedSalaryType: manualForm.expectedSalaryType,
+        expectedSalaryPeriod: manualForm.expectedSalaryPeriod,
+        expectedSalaryMonthly: toMonthlySalary(manualForm.expectedSalaryAmount, manualForm.expectedSalaryPeriod),
         noticePeriod: manualForm.noticePeriod.trim(),
         otherCourses: manualForm.otherCourses.trim(),
         referenceGivenBy: manualForm.referenceGivenBy.trim(),
@@ -503,7 +588,13 @@ export const AddCandidate: React.FC = () => {
         otherCourses: '',
         noticePeriod: 'Immediate',
         currentSalary: '',
+        currentSalaryAmount: '',
+        currentSalaryType: 'In-Hand',
+        currentSalaryPeriod: 'Per Month',
         expectedSalary: '',
+        expectedSalaryAmount: '',
+        expectedSalaryType: 'In-Hand',
+        expectedSalaryPeriod: 'Per Month',
         referenceGivenBy: '',
         registrationAmount: '',
         paymentMode: 'Cash',
@@ -964,17 +1055,31 @@ export const AddCandidate: React.FC = () => {
                     </div>
                   ) : (
                     <div className="space-y-4">
-                      {/* Name */}
-                      <div>
-                        <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                          Full Name *
-                        </label>
-                        <input
-                          type="text"
-                          value={parsedCandidate.name || ''}
-                          onChange={(e) => setParsedCandidate({ ...parsedCandidate, name: e.target.value })}
-                          className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
-                        />
+                      {/* Enrollment Number & Name */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                        <div>
+                          <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                            Enrollment No. (DDMMYY-NN)
+                          </label>
+                          <input
+                            type="text"
+                            value={parsedCandidate.enrollmentNumber || ''}
+                            onChange={(e) => setParsedCandidate({ ...parsedCandidate, enrollmentNumber: e.target.value.trim() })}
+                            placeholder="e.g. 271226-01"
+                            className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs font-mono font-bold text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                          />
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                            Full Name *
+                          </label>
+                          <input
+                            type="text"
+                            value={parsedCandidate.name || ''}
+                            onChange={(e) => setParsedCandidate({ ...parsedCandidate, name: e.target.value })}
+                            className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                          />
+                        </div>
                       </div>
 
                       {/* Email & Phone */}
@@ -992,14 +1097,19 @@ export const AddCandidate: React.FC = () => {
                         </div>
                         <div>
                           <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                            Phone Number
+                            Mobile Number (10 Digits)
                           </label>
-                          <input
-                            type="text"
-                            value={parsedCandidate.phone || ''}
-                            onChange={(e) => setParsedCandidate({ ...parsedCandidate, phone: e.target.value })}
-                            className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
-                          />
+                          <div className="flex items-center h-9 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] focus-within:border-[#111215] focus-within:bg-white overflow-hidden">
+                            <span className="px-2.5 text-xs font-mono font-bold text-[#575A51] border-r border-[#E4E7DC] bg-white/60 h-full flex items-center">+91</span>
+                            <input
+                              type="tel"
+                              maxLength={10}
+                              placeholder="10-digit mobile"
+                              value={parsedCandidate.phone || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, phone: normalizeTenDigitMobile(e.target.value) })}
+                              className="h-full w-full bg-transparent px-3 text-xs font-mono text-[#111215] placeholder-[#73766C] outline-none"
+                            />
+                          </div>
                         </div>
                       </div>
 
@@ -1140,14 +1250,18 @@ export const AddCandidate: React.FC = () => {
                         </p>
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 [&>div]:min-w-0">
                           <div>
-                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">WhatsApp No.</label>
-                            <input
-                              type="tel"
-                              placeholder="WhatsApp number"
-                              value={parsedCandidate.whatsappNo || ''}
-                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, whatsappNo: e.target.value })}
-                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
-                            />
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">WhatsApp No. (10 Digits)</label>
+                            <div className="flex items-center h-8.5 rounded-xl border border-[#E4E7DC] bg-white focus-within:border-[#111215] overflow-hidden">
+                              <span className="px-2 text-[11px] font-mono font-bold text-[#575A51] border-r border-[#E4E7DC] bg-[#F8F9F5] h-full flex items-center">+91</span>
+                              <input
+                                type="tel"
+                                maxLength={10}
+                                placeholder="10-digit WhatsApp"
+                                value={parsedCandidate.whatsappNo || ''}
+                                onChange={(e) => setParsedCandidate({ ...parsedCandidate, whatsappNo: normalizeTenDigitMobile(e.target.value) })}
+                                className="h-full w-full bg-transparent px-2.5 text-xs font-mono text-[#111215] outline-none"
+                              />
+                            </div>
                           </div>
                           <div>
                             <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Date of Birth</label>
@@ -1178,6 +1292,66 @@ export const AddCandidate: React.FC = () => {
                               onChange={(e) => setParsedCandidate({ ...parsedCandidate, residentialAddress: e.target.value })}
                               className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
                             />
+                          </div>
+                          <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div className="p-2.5 rounded-xl border border-[#E4E7DC] bg-white space-y-1.5">
+                              <label className="text-[10px] uppercase font-bold text-[#73766C] block">Current Salary</label>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  placeholder="Amount (₹)"
+                                  value={parsedCandidate.currentSalaryAmount || ''}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, currentSalaryAmount: e.target.value })}
+                                  className="h-8 w-full rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] px-2 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                                />
+                                <select
+                                  value={parsedCandidate.currentSalaryType || 'In-Hand'}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, currentSalaryType: e.target.value as any })}
+                                  className="h-8 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] px-2 text-[11px] font-semibold text-[#111215] outline-none"
+                                >
+                                  <option value="In-Hand">In-Hand</option>
+                                  <option value="CTC">CTC</option>
+                                </select>
+                                <select
+                                  value={parsedCandidate.currentSalaryPeriod || 'Per Month'}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, currentSalaryPeriod: e.target.value as any })}
+                                  className="h-8 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] px-2 text-[11px] font-semibold text-[#111215] outline-none"
+                                >
+                                  <option value="Per Month">/ Month</option>
+                                  <option value="Per Year">/ Year</option>
+                                </select>
+                              </div>
+                            </div>
+                            <div className="p-2.5 rounded-xl border border-[#E4E7DC] bg-white space-y-1.5">
+                              <label className="text-[10px] uppercase font-bold text-[#73766C] block">Expected Salary</label>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  placeholder="Amount (₹)"
+                                  value={parsedCandidate.expectedSalaryAmount || ''}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, expectedSalaryAmount: e.target.value })}
+                                  className="h-8 w-full rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] px-2 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                                />
+                                <select
+                                  value={parsedCandidate.expectedSalaryType || 'In-Hand'}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, expectedSalaryType: e.target.value as any })}
+                                  className="h-8 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] px-2 text-[11px] font-semibold text-[#111215] outline-none"
+                                >
+                                  <option value="In-Hand">In-Hand</option>
+                                  <option value="CTC">CTC</option>
+                                </select>
+                                <select
+                                  value={parsedCandidate.expectedSalaryPeriod || 'Per Month'}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, expectedSalaryPeriod: e.target.value as any })}
+                                  className="h-8 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] px-2 text-[11px] font-semibold text-[#111215] outline-none"
+                                >
+                                  <option value="Per Month">/ Month</option>
+                                  <option value="Per Year">/ Year</option>
+                                </select>
+                              </div>
+                            </div>
                           </div>
                           <div>
                             <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Current Company</label>
@@ -1395,9 +1569,10 @@ export const AddCandidate: React.FC = () => {
                   </label>
                   <input
                     type="tel"
-                    placeholder="+91 9876543210"
+                    placeholder="10-digit mobile"
+                    maxLength={10}
                     value={manualForm.phone}
-                    onChange={(e) => setManualForm({ ...manualForm, phone: e.target.value })}
+                    onChange={(e) => setManualForm({ ...manualForm, phone: normalizeTenDigitMobile(e.target.value) })}
                     className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
                   />
                 </div>
@@ -1670,29 +1845,69 @@ export const AddCandidate: React.FC = () => {
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                    Current CTC / Salary
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="E.g., 6 LPA or ₹50,000 / month"
-                    value={manualForm.currentSalary}
-                    onChange={(e) => setManualForm({ ...manualForm, currentSalary: e.target.value })}
-                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                    Expected CTC / Salary
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="E.g., 9 LPA or ₹75,000 / month"
-                    value={manualForm.expectedSalary}
-                    onChange={(e) => setManualForm({ ...manualForm, expectedSalary: e.target.value })}
-                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
-                  />
+                <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                      Current Salary (CTC / In-Hand)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Amount (₹)"
+                        value={manualForm.currentSalaryAmount}
+                        onChange={(e) => setManualForm({ ...manualForm, currentSalaryAmount: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                      />
+                      <select
+                        value={manualForm.currentSalaryType}
+                        onChange={(e) => setManualForm({ ...manualForm, currentSalaryType: e.target.value as any })}
+                        className="h-9 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 text-xs font-semibold text-[#111215] outline-none"
+                      >
+                        <option value="In-Hand">In-Hand</option>
+                        <option value="CTC">CTC</option>
+                      </select>
+                      <select
+                        value={manualForm.currentSalaryPeriod}
+                        onChange={(e) => setManualForm({ ...manualForm, currentSalaryPeriod: e.target.value as any })}
+                        className="h-9 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 text-xs font-semibold text-[#111215] outline-none"
+                      >
+                        <option value="Per Month">/ Month</option>
+                        <option value="Per Year">/ Year</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                      Expected Salary (CTC / In-Hand)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Amount (₹)"
+                        value={manualForm.expectedSalaryAmount}
+                        onChange={(e) => setManualForm({ ...manualForm, expectedSalaryAmount: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                      />
+                      <select
+                        value={manualForm.expectedSalaryType}
+                        onChange={(e) => setManualForm({ ...manualForm, expectedSalaryType: e.target.value as any })}
+                        className="h-9 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 text-xs font-semibold text-[#111215] outline-none"
+                      >
+                        <option value="In-Hand">In-Hand</option>
+                        <option value="CTC">CTC</option>
+                      </select>
+                      <select
+                        value={manualForm.expectedSalaryPeriod}
+                        onChange={(e) => setManualForm({ ...manualForm, expectedSalaryPeriod: e.target.value as any })}
+                        className="h-9 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 text-xs font-semibold text-[#111215] outline-none"
+                      >
+                        <option value="Per Month">/ Month</option>
+                        <option value="Per Year">/ Year</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1846,6 +2061,9 @@ export const AddCandidate: React.FC = () => {
                       if (key === 'highestEducation') return { ...prev, educationDegree: val };
                       if (key === 'skills') {
                         return { ...prev, skills: prev.skills ? `${prev.skills}, ${val}` : val };
+                      }
+                      if (key === 'phone' || key === 'whatsappNo' || key === 'reference1Mobile' || key === 'reference2Mobile') {
+                        return { ...prev, [key]: normalizeTenDigitMobile(val) };
                       }
                       if (key in prev) {
                         return { ...prev, [key]: val };

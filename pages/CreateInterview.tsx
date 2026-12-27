@@ -342,6 +342,9 @@ const CreateInterview: React.FC = () => {
     strictLocationMatch: false,
     strictEducationMatch: false,
     strictExperienceMatch: false,
+    enableScreenerQuestions: false,
+    status: 'Active',
+    isActive: true,
     deadline: getDefaultDeadlineDate(),
     numQuestions: 5,
     difficulty: 'Easy',
@@ -1008,7 +1011,7 @@ const CreateInterview: React.FC = () => {
         companyName: formData.companyName || '',
         company: formData.companyName || '',
         status: (formData as any).status || 'Active',
-        isActive: true,
+        isActive: (formData as any).status !== 'Inactive',
         experience: expFormatted,
         manualQuestions,
         customFields,
@@ -1050,7 +1053,7 @@ const CreateInterview: React.FC = () => {
         companyName: formData.companyName || '',
         company: formData.companyName || '',
         status: (formData as any).status || 'Active',
-        isActive: true,
+        isActive: (formData as any).status !== 'Inactive',
         experience: expFormatted,
         qualifications: formData.education || '',
         education: formData.education || '',
@@ -1919,6 +1922,71 @@ const CreateInterview: React.FC = () => {
                 )}
               </div>
 
+            </section>
+
+            {/* Job Status (Active / Inactive) Toggle */}
+            <section className="rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-6 sm:p-8 shadow-xs">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-black text-[#111215] dark:text-[#F8F9F5]">Job Status</h2>
+                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${formData.isActive ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+                      {formData.isActive ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#73766C] dark:text-neutral-400 mt-0.5">
+                    {formData.isActive
+                      ? 'Job is active and visible for candidates to apply.'
+                      : 'Job is deactivated and hidden from candidate applications.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={formData.isActive}
+                  onClick={() =>
+                    setFormData((prev) => {
+                      const nextActive = !prev.isActive;
+                      return { ...prev, isActive: nextActive, status: nextActive ? 'Active' : 'Inactive' };
+                    })
+                  }
+                  style={{ backgroundColor: formData.isActive ? '#059669' : '#D5D9CC' }}
+                  className="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 ease-in-out focus:outline-none"
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                      formData.isActive ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </section>
+
+            {/* Quick Apply Screener Questions Toggle */}
+            <section className="rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white dark:bg-[#15161A] p-6 sm:p-8 shadow-xs">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-black text-[#111215] dark:text-[#F8F9F5]">Quick Apply Screener Questions</h2>
+                  <p className="text-xs text-[#73766C] dark:text-neutral-400 mt-0.5">
+                    When enabled, candidates must answer pre-screening questions before submitting their application. When off, applications submit directly.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={formData.enableScreenerQuestions}
+                  onClick={() => setFormData((prev) => ({ ...prev, enableScreenerQuestions: !prev.enableScreenerQuestions }))}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    formData.enableScreenerQuestions ? 'bg-[#111215] dark:bg-[#D4F82C]' : 'bg-[#E4E7DC] dark:bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white dark:bg-[#111215] shadow-sm ring-0 transition duration-200 ease-in-out ${
+                      formData.enableScreenerQuestions ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
             </section>
 
             {/* Sticky Submission Bar */}
