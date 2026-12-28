@@ -5,7 +5,7 @@
  * Secret credentials (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN) stay strictly server-side.
  */
 
-const DEFAULT_CF_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const DEFAULT_CF_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
 function stripJsonFences(text = '') {
   return String(text).replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();

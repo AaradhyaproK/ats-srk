@@ -56,6 +56,43 @@ import { useAuth } from '../context/AuthContext';
 
 type AuthMode = 'login' | 'signup' | 'reset';
 
+const AUTH_GUARD_KEY = 'srk_auth_guard_v1';
+
+interface AuthGuardState {
+  failedCount: number;
+  lockUntil: number;
+  lastEmail?: string;
+}
+
+const readAuthGuard = (): AuthGuardState => {
+  try {
+    const raw = localStorage.getItem(AUTH_GUARD_KEY);
+    if (!raw) return { failedCount: 0, lockUntil: 0 };
+    const parsed = JSON.parse(raw);
+    return {
+      failedCount: Number(parsed?.failedCount || 0),
+      lockUntil: Number(parsed?.lockUntil || 0),
+      lastEmail: parsed?.lastEmail,
+    };
+  } catch {
+    return { failedCount: 0, lockUntil: 0 };
+  }
+};
+
+const writeAuthGuard = (next: AuthGuardState) => {
+  try {
+    localStorage.setItem(AUTH_GUARD_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const createSecurityChallenge = () => {
+  const a = Math.floor(Math.random() * 9) + 2;
+  const b = Math.floor(Math.random() * 9) + 1;
+  return { question: `${a} + ${b}`, answer: String(a + b) };
+};
+
 const AuthPage: React.FC = () => {
   const { user, userProfile, loading: authLoading } = useAuth();
   const { isDark } = useTheme();
@@ -83,6 +120,55 @@ const AuthPage: React.FC = () => {
   const [fullname, setFullname] = useState('');
   const [experience, setExperience] = useState(0);
   const [rememberMe, setRememberMe] = useState(true);
+
+  // Brute-force & credential-stuffing protection state
+  const [guardState, setGuardState] = useState<AuthGuardState>(() => readAuthGuard());
+  const [lockSecondsLeft, setLockSecondsLeft] = useState<number>(() => {
+    const g = readAuthGuard();
+    return g.lockUntil > Date.now() ? Math.ceil((g.lockUntil - Date.now()) / 1000) : 0;
+  });
+  const [challenge, setChallenge] = useState(() => createSecurityChallenge());
+  const [challengeInput, setChallengeInput] = useState('');
+  const [actionCooldownUntil, setActionCooldownUntil] = useState(0);
+
+  React.useEffect(() => {
+    if (guardState.lockUntil <= Date.now()) {
+      setLockSecondsLeft(0);
+      return;
+    }
+    const tick = () => {
+      const remaining = Math.ceil((guardState.lockUntil - Date.now()) / 1000);
+      setLockSecondsLeft(remaining > 0 ? remaining : 0);
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [guardState.lockUntil]);
+
+  const recordFailedAttempt = (attemptedEmail?: string) => {
+    const nextCount = guardState.failedCount + 1;
+    let lockoutSeconds = 0;
+    if (nextCount >= 8) lockoutSeconds = 900; // 15 minutes
+    else if (nextCount >= 5) lockoutSeconds = 300; // 5 minutes
+    else if (nextCount >= 3) lockoutSeconds = 30; // 30 seconds
+
+    const nextState: AuthGuardState = {
+      failedCount: nextCount,
+      lockUntil: lockoutSeconds > 0 ? Date.now() + lockoutSeconds * 1000 : 0,
+      lastEmail: attemptedEmail,
+    };
+    setGuardState(nextState);
+    writeAuthGuard(nextState);
+    setChallenge(createSecurityChallenge());
+    setChallengeInput('');
+  };
+
+  const resetAuthGuard = () => {
+    const clean: AuthGuardState = { failedCount: 0, lockUntil: 0 };
+    setGuardState(clean);
+    writeAuthGuard(clean);
+    setChallengeInput('');
+  };
 
   React.useEffect(() => {
     if (!authLoading && user) {
@@ -236,19 +322,36 @@ const AuthPage: React.FC = () => {
 
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
-    setLoading(true);
     setError(null);
     setMessage(null);
+
+    if (guardState.lockUntil > Date.now()) {
+      const secs = Math.ceil((guardState.lockUntil - Date.now()) / 1000);
+      setError(`Too many failed login attempts. Please wait ${secs}s before trying again.`);
+      return;
+    }
+
+    if (guardState.failedCount >= 2 && challengeInput.trim() !== challenge.answer) {
+      setError('Security check failed. Please solve the math verification below.');
+      setChallenge(createSecurityChallenge());
+      setChallengeInput('');
+      return;
+    }
 
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
 
     if (!cleanEmail || !cleanPassword) {
       setError('Please enter both your work email and password.');
-      setLoading(false);
       return;
     }
 
+    if (cleanPassword.length < 6) {
+      setError('Invalid email or password.');
+      return;
+    }
+
+    setLoading(true);
     try {
       await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
       const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
@@ -256,11 +359,13 @@ const AuthPage: React.FC = () => {
       const authCheck = await verifyApprovedRecruiterOrAdmin(cleanEmail, userCredential.user.uid);
       if (!authCheck.isAuthorized) {
         await signOut(auth);
+        recordFailedAttempt(cleanEmail);
         setError(authCheck.errorReason || 'Access Denied: Account not approved for recruiter access.');
         setLoading(false);
         return;
       }
 
+      resetAuthGuard();
       if (authCheck.isAdmin) {
         navigate('/admin');
       } else {
@@ -271,6 +376,8 @@ const AuthPage: React.FC = () => {
       const code = err.code || '';
       const rawMsg = err.message || '';
 
+      recordFailedAttempt(cleanEmail);
+
       if (
         code === 'auth/invalid-credential' ||
         code === 'auth/wrong-password' ||
@@ -279,9 +386,9 @@ const AuthPage: React.FC = () => {
         rawMsg.includes('EMAIL_NOT_FOUND') ||
         rawMsg.includes('INVALID_PASSWORD')
       ) {
-        setError('Invalid email or password. Please verify your credentials or ensure this account was registered and approved by an admin.');
+        setError('Invalid email or password. Please verify your credentials.');
       } else if (code === 'auth/invalid-email' || rawMsg.includes('INVALID_EMAIL')) {
-        setError('Invalid email address format. Please check for accidental trailing spaces or typos.');
+        setError('Invalid email address format. Please check for typos.');
       } else if (code === 'auth/user-disabled' || rawMsg.includes('USER_DISABLED')) {
         setError('This account has been disabled. Please contact your system administrator.');
       } else if (code === 'auth/too-many-requests' || rawMsg.includes('TOO_MANY_ATTEMPTS')) {
@@ -409,8 +516,13 @@ const AuthPage: React.FC = () => {
 
   const handleSignup = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (actionCooldownUntil > Date.now()) {
+      setError(`Please wait ${Math.ceil((actionCooldownUntil - Date.now()) / 1000)}s before submitting another request.`);
+      return;
+    }
     setLoading(true);
     setError(null);
+    setActionCooldownUntil(Date.now() + 30000);
     setMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
@@ -442,8 +554,13 @@ const AuthPage: React.FC = () => {
 
   const handleResetPassword = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (actionCooldownUntil > Date.now()) {
+      setError(`Please wait ${Math.ceil((actionCooldownUntil - Date.now()) / 1000)}s before requesting another reset email.`);
+      return;
+    }
     setLoading(true);
     setError(null);
+    setActionCooldownUntil(Date.now() + 30000);
     setMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
@@ -476,257 +593,86 @@ const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] flex flex-col justify-between selection:bg-[#D4F82C] selection:text-[#111215] relative overflow-hidden transition-colors duration-300 font-sans">
-      {/* ── Background Organic Glow Curve (Landing Page Signature) ── */}
-      <div className="absolute inset-0 pointer-events-none overflow-hidden select-none z-0 opacity-40 dark:opacity-20">
-        <svg
-          viewBox="0 0 1440 900"
-          preserveAspectRatio="none"
-          className="w-full h-full"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <defs>
-            <linearGradient id="authCurveGlow" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#D4F82C" stopOpacity="0.8" />
-              <stop offset="50%" stopColor="#8FB305" stopOpacity="0.9" />
-              <stop offset="100%" stopColor="#D4F82C" stopOpacity="0.3" />
-            </linearGradient>
-            <filter id="authBlur" x="-20%" y="-20%" width="140%" height="140%">
-              <feGaussianBlur stdDeviation="35" result="blur" />
-            </filter>
-          </defs>
-          <path
-            d="M 120,0 C 260,200 480,180 720,340 C 960,500 1200,420 1380,720"
-            stroke="url(#authCurveGlow)"
-            strokeWidth="48"
-            strokeLinecap="round"
-            filter="url(#authBlur)"
-          />
-          <path
-            d="M 120,0 C 260,200 480,180 720,340 C 960,500 1200,420 1380,720"
-            stroke="#D4F82C"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeDasharray="8 12"
-            opacity="0.45"
-          />
-        </svg>
-      </div>
-
+    <div className="min-h-screen bg-[#F8F9F5] text-[#111215] flex flex-col justify-between selection:bg-[#D4F82C] selection:text-[#111215] font-sans">
       {/* ── Top Header Navigation ── */}
-      <header className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <HireXLogo size="md" withLink to="/" isDark={isDark} />
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#E4E7DC]/60 dark:bg-white/10 text-[#575A51] dark:text-neutral-300 border border-[#E4E7DC] dark:border-white/10 backdrop-blur-xs">
-            <span className="w-2 h-2 rounded-full bg-[#8FB305] animate-pulse"></span>
-            Recruiter & Admin Gateway
+      <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <HireXLogo size="md" withLink to="/" isDark={false} />
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white text-[#575A51] border border-[#E4E7DC]">
+            Recruiter & Admin Portal
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold text-[#575A51] dark:text-neutral-300 hover:text-[#111215] dark:hover:text-white bg-white/70 dark:bg-white/5 hover:bg-white dark:hover:bg-white/10 border border-[#E4E7DC] dark:border-white/10 transition-all shadow-xs backdrop-blur-xs"
-          >
-            <ArrowLeft size={14} />
-            <span className="hidden sm:inline">Back to</span> Home
-          </Link>
-        </div>
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#575A51] hover:text-[#111215] bg-white border border-[#E4E7DC] transition-colors"
+        >
+          <ArrowLeft size={14} />
+          <span>Back to Home</span>
+        </Link>
       </header>
 
-      {/* ── Main Dual-Stage Container ── */}
-      <main className="relative z-10 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2 sm:py-4 my-auto flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          
-          {/* ══════════════════════════════════════════════
-              LEFT SIDE: "Never-Seen-Before" Recruiter Console
-             ══════════════════════════════════════════════ */}
-          <div className="hidden lg:flex lg:col-span-7 flex-col gap-6 pr-4">
-            
-            {/* Editorial Eyebrow & Headline */}
-            <div>
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider bg-[#D4F82C] text-[#111215] shadow-xs mb-4">
-                <Sparkles size={14} className="fill-[#111215]" />
-                Next-Gen Talent Intelligence
-              </div>
-              <h1 className="text-4xl xl:text-5xl font-black tracking-tight text-[#111215] dark:text-white leading-[1.12]">
-                Hire top 1% talent with <span className="underline decoration-[#D4F82C] decoration-4 underline-offset-4">autonomous AI</span>.
-              </h1>
-              <p className="mt-3.5 text-base text-[#575A51] dark:text-neutral-400 max-w-xl leading-relaxed">
-                Log in to calibrate job pipelines, conduct live AI voice interviews, score engineering benchmarks, and export shortlisted portfolios in seconds.
-              </p>
+      {/* ── Centered Sober Auth Card ── */}
+      <main className="w-full max-w-md mx-auto px-4 py-6 my-auto">
+        <div className="rounded-2xl bg-white border border-[#E4E7DC] p-6 sm:p-8 shadow-sm">
+          {/* Header Badge & Mode Switcher */}
+          <div className="flex items-center justify-between gap-2 mb-5">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#575A51]">
+              <ShieldCheck size={14} className="text-[#5B7A00]" />
+              <span>Protected Workspace</span>
             </div>
 
-            {/* Interactive Bento Showcase Card: AI Candidate Evaluation Radar */}
-            <div className="relative rounded-3xl border border-[#E4E7DC] dark:border-white/10 bg-white/85 dark:bg-[#15161A]/85 p-6 shadow-xl backdrop-blur-md overflow-hidden group hover:border-[#111215]/30 dark:hover:border-white/20 transition-all">
-              {/* Subtle Ambient Radial Glow */}
-              <div className="absolute -top-12 -right-12 w-48 h-48 bg-[#D4F82C]/20 rounded-full blur-3xl pointer-events-none"></div>
-
-              {/* Top Bar of Preview Card */}
-              <div className="flex items-center justify-between pb-4 border-b border-[#E4E7DC] dark:border-white/10">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-[#111215] text-[#D4F82C] flex items-center justify-center font-bold text-sm shadow-xs">
-                    <Brain size={20} />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-[#73766C] dark:text-neutral-400">
-                        Live Match Simulation
-                      </span>
-                      <span className="flex h-2 w-2 relative">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#8FB305] opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-[#8FB305]"></span>
-                      </span>
-                    </div>
-                    <p className="text-sm font-bold text-[#111215] dark:text-white">
-                      Staff Distributed Systems Engineer
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#D4F82C] text-[#111215] text-xs font-black shadow-xs">
-                  <Zap size={13} className="fill-[#111215]" />
-                  98% FIT SCORE
-                </div>
+            {mode !== 'reset' && (
+              <div className="flex items-center p-0.5 rounded-full bg-[#F8F9F5] border border-[#E4E7DC]">
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-[#111215] text-white'
+                      : 'text-[#73766C] hover:text-[#111215]'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchMode('signup')}
+                  className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                    mode === 'signup'
+                      ? 'bg-[#111215] text-white'
+                      : 'text-[#73766C] hover:text-[#111215]'
+                  }`}
+                >
+                  Request
+                </button>
               </div>
-
-              {/* Candidate Mini Profile Inside Bento */}
-              <div className="mt-4 flex items-start justify-between bg-[#F8F9F5] dark:bg-[#1D1F24] p-4 rounded-2xl border border-[#E4E7DC]/60 dark:border-white/5">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#111215] to-[#34373F] text-white flex items-center justify-center font-bold text-sm border-2 border-white dark:border-[#15161A] shadow-xs">
-                    AS
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-[#111215] dark:text-white flex items-center gap-1.5">
-                      Aarav Sharma
-                      <CheckCircle2 size={14} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                    </h4>
-                    <p className="text-xs text-[#575A51] dark:text-neutral-400">
-                      Ex-Stripe • 8 yrs • Distributed Pipelines & Rust
-                    </p>
-                  </div>
-                </div>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#E4E7DC] dark:bg-white/10 text-[#111215] dark:text-white">
-                  Stage 3 / Client Ready
-                </span>
-              </div>
-
-              {/* Evaluation Criteria Checklist */}
-              <div className="mt-3.5 grid grid-cols-2 gap-2 text-xs">
-                <div className="flex items-center gap-2 p-2 rounded-xl bg-white/60 dark:bg-white/5 border border-[#E4E7DC]/60 dark:border-white/5 text-[#575A51] dark:text-neutral-300">
-                  <Check size={14} className="text-[#8FB305] shrink-0 font-bold" />
-                  <span className="truncate font-medium">AWS & Kubernetes Mastery</span>
-                </div>
-                <div className="flex items-center gap-2 p-2 rounded-xl bg-white/60 dark:bg-white/5 border border-[#E4E7DC]/60 dark:border-white/5 text-[#575A51] dark:text-neutral-300">
-                  <Check size={14} className="text-[#8FB305] shrink-0 font-bold" />
-                  <span className="truncate font-medium">Top 2% System Design</span>
-                </div>
-                <div className="flex items-center gap-2 p-2 rounded-xl bg-white/60 dark:bg-white/5 border border-[#E4E7DC]/60 dark:border-white/5 text-[#575A51] dark:text-neutral-300">
-                  <Check size={14} className="text-[#8FB305] shrink-0 font-bold" />
-                  <span className="truncate font-medium">AI Live Voice Verified</span>
-                </div>
-                <div className="flex items-center gap-2 p-2 rounded-xl bg-white/60 dark:bg-white/5 border border-[#E4E7DC]/60 dark:border-white/5 text-[#575A51] dark:text-neutral-300">
-                  <Check size={14} className="text-[#8FB305] shrink-0 font-bold" />
-                  <span className="truncate font-medium">Notice: Immediate (15 Days)</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Recruiter Stats Triplet Pills */}
-            <div className="grid grid-cols-3 gap-3">
-              <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-[#15161A]/70 border border-[#E4E7DC] dark:border-white/10 shadow-xs backdrop-blur-xs">
-                <div className="text-xl xl:text-2xl font-black text-[#111215] dark:text-white tracking-tight">
-                  14.2<span className="text-[#8FB305] dark:text-[#D4F82C]">h</span>
-                </div>
-                <p className="text-[11px] font-medium text-[#73766C] dark:text-neutral-400 mt-0.5">
-                  Saved / Pipeline / Week
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-[#15161A]/70 border border-[#E4E7DC] dark:border-white/10 shadow-xs backdrop-blur-xs">
-                <div className="text-xl xl:text-2xl font-black text-[#111215] dark:text-white tracking-tight">
-                  3.8<span className="text-[#8FB305] dark:text-[#D4F82C]">x</span>
-                </div>
-                <p className="text-[11px] font-medium text-[#73766C] dark:text-neutral-400 mt-0.5">
-                  Faster Shortlist Turnaround
-                </p>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-white/70 dark:bg-[#15161A]/70 border border-[#E4E7DC] dark:border-white/10 shadow-xs backdrop-blur-xs">
-                <div className="text-xl xl:text-2xl font-black text-[#111215] dark:text-white tracking-tight">
-                  99.4<span className="text-[#8FB305] dark:text-[#D4F82C]">%</span>
-                </div>
-                <p className="text-[11px] font-medium text-[#73766C] dark:text-neutral-400 mt-0.5">
-                  Interview Integrity Rate
-                </p>
-              </div>
-            </div>
-
-            {/* Security Guarantee Pill */}
-            <div className="flex items-center gap-2.5 text-xs text-[#73766C] dark:text-neutral-400">
-              <ShieldCheck size={16} className="text-[#8FB305] dark:text-[#D4F82C]" />
-              <span>SOC2 Type II • End-to-end encrypted session • Powered by SNAB Innovations</span>
-            </div>
+            )}
           </div>
 
-          {/* ══════════════════════════════════════════════
-              RIGHT SIDE: Floating Bento Auth Gateway
-             ══════════════════════════════════════════════ */}
-          <div className="lg:col-span-5 w-full">
-            <div className="relative rounded-3xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 p-5 sm:p-7 shadow-2xl backdrop-blur-xl">
-              
-              {/* Top Accent Strip */}
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 h-1.5 w-24 bg-[#D4F82C] rounded-b-full"></div>
+          {/* Title & Subtitle */}
+          <div className="mb-5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#111215]">
+              {mode === 'login' ? 'Sign in to SRK ATS' : mode === 'signup' ? 'Request Recruiter Access' : 'Reset password'}
+            </h1>
+            <p className="mt-1 text-xs text-[#575A51]">
+              {mode === 'login'
+                ? 'Enter your authorized credentials to continue.'
+                : mode === 'signup'
+                ? 'Submit your details for administrator approval.'
+                : 'Enter your verified work email to receive a reset link.'}
+            </p>
+          </div>
 
-              {/* Recruiter Workspace Header Badge & Mode Switcher */}
-              <div className="flex items-center justify-between gap-2 mb-5">
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#D4F82C]/15 dark:bg-[#D4F82C]/10 border border-[#8FB305]/30 text-xs font-bold text-[#111215] dark:text-[#D4F82C]">
-                  <Building2 size={14} className="text-[#8FB305] dark:text-[#D4F82C]" />
-                  <span>Recruiter Workspace</span>
-                </div>
-                
-                {mode !== 'reset' && (
-                  <div className="flex items-center p-1 rounded-full bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC] dark:border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => switchMode('login')}
-                      className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${
-                        mode === 'login'
-                          ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] shadow-xs'
-                          : 'text-[#73766C] dark:text-neutral-400 hover:text-[#111215] dark:hover:text-white'
-                      }`}
-                    >
-                      Sign In
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => switchMode('signup')}
-                      className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${
-                        mode === 'signup'
-                          ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] shadow-xs'
-                          : 'text-[#73766C] dark:text-neutral-400 hover:text-[#111215] dark:hover:text-white'
-                      }`}
-                    >
-                      Request
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Title & Subtitle */}
-              <div className="mb-6">
-                <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-[#111215] dark:text-white">
-                  {mode === 'login' ? 'Welcome back' : mode === 'signup' ? 'Request Recruiter Access' : 'Reset your password'}
-                </h2>
-                <p className="mt-1.5 text-xs sm:text-sm text-[#575A51] dark:text-neutral-400">
-                  {mode === 'login'
-                    ? 'Enter your authorized credentials or use Single Sign-On to access candidate pipelines & analytics.'
-                    : mode === 'signup'
-                    ? 'Submit your details for verification and workspace allocation.'
-                    : 'Enter your verified email to receive a secure recovery link.'}
-                </p>
-              </div>
+          {/* Lockout Countdown Banner */}
+          {lockSecondsLeft > 0 && (
+            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+              <LockKeyhole size={15} className="shrink-0 text-amber-700" />
+              <span>
+                Security lockout active. Please wait <strong>{lockSecondsLeft}s</strong> before attempting to sign in again.
+              </span>
+            </div>
+          )}
 
               {/* Feedback Alerts */}
               {(error || message) && (
@@ -987,22 +933,43 @@ const AuthPage: React.FC = () => {
                     </div>
                   )}
 
+                  {/* Security Challenge after 2 failed attempts */}
+                  {mode === 'login' && guardState.failedCount >= 2 && (
+                    <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                      <label htmlFor="security-check" className="block text-xs font-bold text-amber-900">
+                        Security Verification: What is {challenge.question}?
+                      </label>
+                      <input
+                        id="security-check"
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={challengeInput}
+                        onChange={(e) => setChallengeInput(e.target.value)}
+                        placeholder="Enter answer"
+                        className="w-full h-9 px-3 rounded-lg bg-white border border-amber-300 text-xs text-[#111215] focus:outline-none focus:border-[#111215]"
+                      />
+                    </div>
+                  )}
+
                   {/* Submit Button */}
                   <button
                     type="submit"
-                    disabled={loading}
-                    className="w-full h-11 sm:h-12 rounded-full bg-[#111215] hover:bg-[#202227] text-white dark:bg-[#D4F82C] dark:hover:bg-[#C2E820] dark:text-[#111215] font-bold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-50 mt-2"
+                    disabled={loading || (mode === 'login' && lockSecondsLeft > 0)}
+                    className="w-full h-11 rounded-full bg-[#111215] hover:bg-[#202227] text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-50 mt-2"
                   >
                     <span>
                       {loading
                         ? mode === 'login'
                           ? 'Authenticating…'
                           : 'Submitting request…'
+                        : mode === 'login' && lockSecondsLeft > 0
+                        ? `Locked (${lockSecondsLeft}s)`
                         : mode === 'login'
-                        ? 'Sign In to Workspace'
-                        : 'Submit Recruiter Request'}
+                        ? 'Sign In'
+                        : 'Submit Request'}
                     </span>
-                    {!loading && <ArrowRight size={17} className="group-hover:translate-x-0.5 transition-transform" />}
+                    {!loading && lockSecondsLeft === 0 && <ArrowRight size={16} className="group-hover:translate-x-0.5 transition-transform" />}
                   </button>
 
                   {/* Mode Switch Helper */}
@@ -1034,9 +1001,6 @@ const AuthPage: React.FC = () => {
                 </form>
               </>
             )}
-
-            </div>
-          </div>
 
         </div>
       </main>

@@ -2,7 +2,7 @@
  * Cloudflare Worker entrypoint with Workers AI binding (env.AI) + static SPA assets (env.ASSETS).
  */
 
-const DEFAULT_CF_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const DEFAULT_CF_MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
 function stripJsonFences(text = '') {
   return String(text).replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
