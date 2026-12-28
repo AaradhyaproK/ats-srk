@@ -187,7 +187,77 @@ Store all these extra key-value pairs in an array under "customFields" as object
 Return ONLY valid JSON matching this schema.`;
 
   const userPrompt = `Job Description Text to parse:\n\n${rawText}`;
+
+  // 1. Primary: Cloudflare Workers AI endpoint (/api/parse-jd) — free 10,000 Neurons/day
+  try {
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    const endpoint = apiBase ? `${apiBase}/api/parse-jd` : '/api/parse-jd';
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ systemPrompt, rawText }),
+    });
+    if (resp.ok) {
+      const payload = await resp.json().catch(() => null);
+      if (payload?.success && payload?.data) {
+        return payload.data as ParsedJdResult;
+      }
+    }
+  } catch (err) {
+    console.warn('Cloudflare Workers AI JD parse unavailable, falling back to Bedrock:', err);
+  }
+
+  // 2. Fallback: Existing Bedrock AI backend
   return bedrockGenerateJson<ParsedJdResult>(systemPrompt, userPrompt, 0.1, 'default', 4096);
+}
+
+export interface ParsedCandidateSearchFilters {
+  keywords?: string[];
+  skills?: string[];
+  location?: string;
+  minExp?: number | null;
+  maxExp?: number | null;
+  minSalaryMonthly?: number | null;
+  maxSalaryMonthly?: number | null;
+  education?: string;
+}
+
+export async function parseCandidateSearchQueryAI(queryText: string): Promise<ParsedCandidateSearchFilters> {
+  const systemPrompt = `You are an expert ATS recruiter search parser. Convert the recruiter's natural-language candidate search query into structured JSON filters.
+
+Return ONLY valid JSON with these optional fields:
+- "keywords": array of role/job-title keywords (e.g. ["mechanical engineer", "mechanical"])
+- "skills": array of technical/domain skills (e.g. ["autocad", "solidworks", "quality control"])
+- "location": city/district/state string if mentioned (e.g. "Nashik", "Pune")
+- "minExp": minimum years of experience as number (e.g. 2)
+- "maxExp": maximum years of experience as number (e.g. 4)
+- "minSalaryMonthly": minimum monthly salary in INR as number (convert "k" to thousands, e.g. 15k -> 15000; if LPA/annual, divide by 12)
+- "maxSalaryMonthly": maximum monthly salary in INR as number (convert "under 25k" -> 25000; if LPA/annual, divide by 12)
+- "education": qualification/degree if mentioned (e.g. "Diploma Mechanical", "B.E.")
+
+Omit any field that is not mentioned in the query.`;
+
+  const userPrompt = `Recruiter search query: "${queryText.trim()}"`;
+
+  try {
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    const endpoint = apiBase ? `${apiBase}/api/parse-jd` : '/api/parse-jd';
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ systemPrompt, userPrompt }),
+    });
+    if (resp.ok) {
+      const payload = await resp.json().catch(() => null);
+      if (payload?.success && payload?.data) {
+        return payload.data as ParsedCandidateSearchFilters;
+      }
+    }
+  } catch (err) {
+    console.warn('Cloudflare Workers AI candidate search failed, trying fallback:', err);
+  }
+
+  return bedrockGenerateJson<ParsedCandidateSearchFilters>(systemPrompt, userPrompt, 0.1, 'default', 1024);
 }
 
 export async function predictJobSectorAndRoleAI(params: {

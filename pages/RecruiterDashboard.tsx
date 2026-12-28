@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   collection,
-  onSnapshot,
+  getCountFromServer,
+  getDocs,
+  limit,
   query,
   where,
 } from 'firebase/firestore';
@@ -13,22 +15,23 @@ import {
   ArrowRight,
   ArrowUpRight,
   BriefcaseBusiness,
-  ClipboardList,
-  ListChecks,
-  Video,
+  CheckCircle2,
   Clock,
   Users,
   Activity,
   Plus,
   TrendingUp,
+  UserPlus,
+  Flame,
+  Archive,
+  RefreshCw,
 } from 'lucide-react';
 import { useCompanyRateLimits } from '../hooks/useRecruiterRateLimits';
 import { getRateLimitReachedMessage, isRateLimitReached, RateLimitResource } from '../services/rateLimitService';
 import { useMessageBox } from '../components/MessageBox';
-import { useFreeTrial } from '../hooks/useFreeTrial';
 import { RecruiterTeamPanel } from '../components/RecruiterTeamPanel';
 import { StackedTileChart } from '../components/StackedTileChart';
-import { isJobStatusActive, fetchJobFetchedApiJobs } from '../services/jobResolutionService';
+import { isJobStatusActive } from '../services/jobResolutionService';
 
 type TimestampLike =
   | {
@@ -74,26 +77,22 @@ interface RecruiterInterviewRecord extends Partial<Interview> {
   isMock?: boolean;
 }
 
-interface RecruiterTestRecord {
+interface CandidateApplicationRecord {
   id: string;
-  title?: string;
-  createdAt?: TimestampLike;
-  questions?: unknown[];
-}
-
-interface InterviewAttemptRecord {
-  id: string;
+  jobId?: string;
   interviewId?: string;
-  submittedAt?: TimestampLike;
+  jobTitle?: string;
   candidateName?: string;
   candidateEmail?: string;
-  candidateInfo?: { name?: string; email?: string; phone?: string };
-  overallScore?: number | string;
-  matchScore?: number | string;
+  candidatePhone?: string;
   status?: string;
-  interviewTitle?: string;
-  title?: string;
-  jobTitle?: string;
+  source?: string;
+  isExternalCandidate?: boolean;
+  candidateSource?: string;
+  matchScore?: number;
+  appliedAt?: TimestampLike;
+  createdAt?: TimestampLike;
+  statusUpdatedAt?: TimestampLike;
 }
 
 interface DashboardRoleEntry {
@@ -154,13 +153,6 @@ const formatRelativeTime = (value: TimestampLike): string => {
 const normalizeInterviewTitle = (title?: string) => {
   if (!title) return 'Untitled Role';
   return title.replace(/\s+Interview$/i, '').trim() || 'Untitled Role';
-};
-
-const getLocalDayKey = (date: Date) => {
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  return `${year}-${month}-${day}`;
 };
 
 const SkeletonBlock = ({
@@ -231,245 +223,209 @@ const RecruiterDashboard: React.FC = () => {
   const { user, userProfile } = useAuth();
   const { status: rateLimitStatus } = useCompanyRateLimits();
   const messageBox = useMessageBox();
-  const { isTrialActive } = useFreeTrial();
+
   const [jobDocs, setJobDocs] = useState<RecruiterJobRecord[]>([]);
   const [interviews, setInterviews] = useState<RecruiterInterviewRecord[]>([]);
-  const [tests, setTests] = useState<RecruiterTestRecord[]>([]);
-  const [attempts, setAttempts] = useState<InterviewAttemptRecord[]>([]);
-  const [apiJobs, setApiJobs] = useState<any[]>([]);
-  const [loadingJobs, setLoadingJobs] = useState(true);
-  const [loadingInterviews, setLoadingInterviews] = useState(true);
-  const [loadingTests, setLoadingTests] = useState(true);
-  const [loadingAttempts, setLoadingAttempts] = useState(true);
+  const [applications, setApplications] = useState<CandidateApplicationRecord[]>([]);
+  const [totalVaultCandidates, setTotalVaultCandidates] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tileTimeRange, setTileTimeRange] = useState<'weekly' | 'monthly' | 'yearly'>('weekly');
 
-  useEffect(() => {
+  const fetchDashboardData = useCallback(async (isManualRefresh = false) => {
     if (!user) {
       setJobDocs([]);
       setInterviews([]);
-      setApiJobs([]);
-      setTests([]);
-      setAttempts([]);
-      setLoadingJobs(false);
-      setLoadingInterviews(false);
-      setLoadingTests(false);
-      setLoadingAttempts(false);
+      setApplications([]);
+      setTotalVaultCandidates(0);
+      setLoading(false);
       return;
     }
 
-    setLoadingJobs(true);
-    setLoadingInterviews(true);
-    setLoadingTests(true);
-
-    const userUid = user?.uid;
-    const primaryUid = userProfile?.parentRecruiterId || (userProfile as any)?.primaryRecruiterUID || userProfile?.teamId || userUid || '';
-    const isAdmin = (userProfile?.role || '').toLowerCase() === 'admin';
-
-    fetchJobFetchedApiJobs(primaryUid || userUid || 'pbbMTYxPDaf7jhc9uPEZ34CcWfz2')
-      .then((jobs) => setApiJobs(jobs || []))
-      .catch((err) => console.warn('Failed to fetch jobs from JobFetched API:', err));
-
-    const jobDocsBySource: Record<string, RecruiterJobRecord[]> = {};
-    const interviewDocsBySource: Record<string, RecruiterInterviewRecord[]> = {};
-    const testDocsBySource: Record<string, RecruiterTestRecord[]> = {};
-    const unsubs: (() => void)[] = [];
-
-    const syncJobs = () => {
-      const map = new Map<string, RecruiterJobRecord>();
-      Object.values(jobDocsBySource).flat().forEach((d) => map.set(d.id, d));
-      setJobDocs(Array.from(map.values()));
-      setLoadingJobs(false);
-    };
-
-    const syncInterviews = () => {
-      const map = new Map<string, RecruiterInterviewRecord>();
-      Object.values(interviewDocsBySource).flat().forEach((d) => map.set(d.id, d));
-      const records = Array.from(map.values()).filter((record) => record.isMock !== true);
-      setInterviews(records);
-      setLoadingInterviews(false);
-    };
-
-    const syncTests = () => {
-      const map = new Map<string, RecruiterTestRecord>();
-      Object.values(testDocsBySource).flat().forEach((d) => map.set(d.id, d));
-      setTests(Array.from(map.values()));
-      setLoadingTests(false);
-    };
-
-    if (isAdmin) {
-      const unsubJobs = onSnapshot(query(collection(db, 'jobs')), (snap) => {
-        jobDocsBySource['all'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterJobRecord));
-        syncJobs();
-      }, (err) => {
-        console.error('Error fetching admin jobs:', err);
-        setLoadingJobs(false);
-      });
-      unsubs.push(unsubJobs);
-
-      const unsubInterviews = onSnapshot(query(collection(db, 'interviews')), (snap) => {
-        interviewDocsBySource['all'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterInterviewRecord));
-        syncInterviews();
-      }, (err) => {
-        console.error('Error fetching admin interviews:', err);
-        setLoadingInterviews(false);
-      });
-      unsubs.push(unsubInterviews);
-
-      const unsubTests = onSnapshot(query(collection(db, 'tests')), (snap) => {
-        testDocsBySource['all'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterTestRecord));
-        syncTests();
-      }, (err) => {
-        console.error('Error fetching admin tests:', err);
-        setLoadingTests(false);
-      });
-      unsubs.push(unsubTests);
+    if (isManualRefresh) {
+      setRefreshing(true);
     } else {
-      if (primaryUid) {
-        // Team queries
-        const unsubTeamJobs = onSnapshot(query(collection(db, 'jobs'), where('teamId', '==', primaryUid)), (snap) => {
-          jobDocsBySource['team'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterJobRecord));
-          syncJobs();
-        }, () => setLoadingJobs(false));
-        unsubs.push(unsubTeamJobs);
+      setLoading(true);
+    }
 
-        const unsubTeamInterviews = onSnapshot(query(collection(db, 'interviews'), where('teamId', '==', primaryUid)), (snap) => {
-          interviewDocsBySource['team'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterInterviewRecord));
-          syncInterviews();
-        }, () => setLoadingInterviews(false));
-        unsubs.push(unsubTeamInterviews);
-
-        const unsubTeamTests = onSnapshot(query(collection(db, 'tests'), where('teamId', '==', primaryUid)), (snap) => {
-          testDocsBySource['team'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterTestRecord));
-          syncTests();
-        }, () => setLoadingTests(false));
-        unsubs.push(unsubTeamTests);
-
-        // Primary recruiter queries (direct)
-        const unsubPrimaryJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid)), (snap) => {
-          jobDocsBySource['primary'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterJobRecord));
-          syncJobs();
-        }, () => setLoadingJobs(false));
-        unsubs.push(unsubPrimaryJobs);
-
-        const unsubPrimaryInterviews = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid)), (snap) => {
-          interviewDocsBySource['primary'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterInterviewRecord));
-          syncInterviews();
-        }, () => setLoadingInterviews(false));
-        unsubs.push(unsubPrimaryInterviews);
-
-        const unsubPrimaryTests = onSnapshot(query(collection(db, 'tests'), where('recruiterUID', '==', primaryUid)), (snap) => {
-          testDocsBySource['primary'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterTestRecord));
-          syncTests();
-        }, () => setLoadingTests(false));
-        unsubs.push(unsubPrimaryTests);
-
-        // Parent recruiter queries
-        const unsubParentJobs = onSnapshot(query(collection(db, 'jobs'), where('parentRecruiterId', '==', primaryUid)), (snap) => {
-          jobDocsBySource['parent'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterJobRecord));
-          syncJobs();
-        }, () => {});
-        unsubs.push(unsubParentJobs);
-
-        const unsubParentInterviews = onSnapshot(query(collection(db, 'interviews'), where('parentRecruiterId', '==', primaryUid)), (snap) => {
-          interviewDocsBySource['parent'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterInterviewRecord));
-          syncInterviews();
-        }, () => {});
-        unsubs.push(unsubParentInterviews);
-      }
-
-      // If sub-recruiter (userUid !== primaryUid)
-      if (userUid && userUid !== primaryUid) {
-        const unsubUserJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', userUid)), (snap) => {
-          jobDocsBySource['user'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterJobRecord));
-          syncJobs();
-        }, () => setLoadingJobs(false));
-        unsubs.push(unsubUserJobs);
-
-        const unsubUserInterviews = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', userUid)), (snap) => {
-          interviewDocsBySource['user'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterInterviewRecord));
-          syncInterviews();
-        }, () => setLoadingInterviews(false));
-        unsubs.push(unsubUserInterviews);
-
-        const unsubUserTests = onSnapshot(query(collection(db, 'tests'), where('recruiterUID', '==', userUid)), (snap) => {
-          testDocsBySource['user'] = snap.docs.map(d => ({ id: d.id, ...d.data() } as RecruiterTestRecord));
-          syncTests();
-        }, () => setLoadingTests(false));
-        unsubs.push(unsubUserTests);
+    const cacheKey = `srk_recruiter_dash_cache_${user.uid}`;
+    if (!isManualRefresh) {
+      try {
+        const raw = sessionStorage.getItem(cacheKey);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Date.now() - parsed.ts < 2 * 60 * 1000) {
+            setJobDocs(parsed.jobDocs || []);
+            setInterviews(parsed.interviews || []);
+            setApplications(parsed.applications || []);
+            setTotalVaultCandidates(parsed.totalVaultCandidates || 0);
+            setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // ignore cache read error
       }
     }
 
-    return () => {
-      unsubs.forEach((unsub) => unsub());
-    };
+    const userUid = user.uid;
+    const primaryUid =
+      userProfile?.parentRecruiterId ||
+      (userProfile as any)?.primaryRecruiterUID ||
+      userProfile?.teamId ||
+      userUid ||
+      '';
+    const isAdmin = (userProfile?.role || '').toLowerCase() === 'admin';
+
+    try {
+      const jobsMap = new Map<string, RecruiterJobRecord>();
+      const interviewsMap = new Map<string, RecruiterInterviewRecord>();
+      const appsMap = new Map<string, CandidateApplicationRecord>();
+
+      let vaultCount = 0;
+
+      if (isAdmin) {
+        const [jobsSnap, interviewsSnap, appsSnap, candCountSnap] = await Promise.all([
+          getDocs(query(collection(db, 'jobs'), limit(80))).catch(() => null),
+          getDocs(query(collection(db, 'interviews'), limit(80))).catch(() => null),
+          getDocs(query(collection(db, 'candidateApplications'), limit(150))).catch(() => null),
+          getCountFromServer(collection(db, 'resumeDumpCandidates')).catch(() => null),
+        ]);
+
+        jobsSnap?.docs.forEach((d) => jobsMap.set(d.id, { id: d.id, ...d.data() } as RecruiterJobRecord));
+        interviewsSnap?.docs.forEach((d) => {
+          const data = d.data() as RecruiterInterviewRecord;
+          if (data.isMock !== true) interviewsMap.set(d.id, { id: d.id, ...data });
+        });
+        appsSnap?.docs.forEach((d) => appsMap.set(d.id, { id: d.id, ...d.data() } as CandidateApplicationRecord));
+        if (candCountSnap) {
+          vaultCount = candCountSnap.data().count || 0;
+          setTotalVaultCandidates(vaultCount);
+        }
+      } else {
+        const queries: Promise<any>[] = [];
+
+        if (primaryUid) {
+          queries.push(
+            getDocs(query(collection(db, 'jobs'), where('teamId', '==', primaryUid), limit(60)))
+              .then((s) => s.docs.forEach((d) => jobsMap.set(d.id, { id: d.id, ...d.data() } as RecruiterJobRecord)))
+              .catch(() => {}),
+            getDocs(query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid), limit(60)))
+              .then((s) => s.docs.forEach((d) => jobsMap.set(d.id, { id: d.id, ...d.data() } as RecruiterJobRecord)))
+              .catch(() => {}),
+            getDocs(query(collection(db, 'interviews'), where('teamId', '==', primaryUid), limit(60)))
+              .then((s) =>
+                s.docs.forEach((d) => {
+                  const data = d.data() as RecruiterInterviewRecord;
+                  if (data.isMock !== true) interviewsMap.set(d.id, { id: d.id, ...data });
+                })
+              )
+              .catch(() => {}),
+            getDocs(query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid), limit(60)))
+              .then((s) =>
+                s.docs.forEach((d) => {
+                  const data = d.data() as RecruiterInterviewRecord;
+                  if (data.isMock !== true) interviewsMap.set(d.id, { id: d.id, ...data });
+                })
+              )
+              .catch(() => {}),
+            getDocs(query(collection(db, 'candidateApplications'), where('recruiterUID', '==', primaryUid), limit(120)))
+              .then((s) => s.docs.forEach((d) => appsMap.set(d.id, { id: d.id, ...d.data() } as CandidateApplicationRecord)))
+              .catch(() => {}),
+            getDocs(query(collection(db, 'candidateApplications'), where('teamId', '==', primaryUid), limit(120)))
+              .then((s) => s.docs.forEach((d) => appsMap.set(d.id, { id: d.id, ...d.data() } as CandidateApplicationRecord)))
+              .catch(() => {})
+          );
+        }
+
+        if (userUid && userUid !== primaryUid) {
+          queries.push(
+            getDocs(query(collection(db, 'jobs'), where('recruiterUID', '==', userUid), limit(50)))
+              .then((s) => s.docs.forEach((d) => jobsMap.set(d.id, { id: d.id, ...d.data() } as RecruiterJobRecord)))
+              .catch(() => {}),
+            getDocs(query(collection(db, 'interviews'), where('recruiterUID', '==', userUid), limit(50)))
+              .then((s) =>
+                s.docs.forEach((d) => {
+                  const data = d.data() as RecruiterInterviewRecord;
+                  if (data.isMock !== true) interviewsMap.set(d.id, { id: d.id, ...data });
+                })
+              )
+              .catch(() => {})
+          );
+        }
+
+        queries.push(
+          getCountFromServer(collection(db, 'resumeDumpCandidates'))
+            .then((snap) => {
+              vaultCount = snap.data().count || 0;
+              setTotalVaultCandidates(vaultCount);
+            })
+            .catch(() => {})
+        );
+
+        await Promise.all(queries);
+
+        // Fallback: if scoped candidateApplications returned empty, fetch recent applications matching recruiter's jobs
+        if (appsMap.size === 0) {
+          const fallbackApps = await getDocs(query(collection(db, 'candidateApplications'), limit(120))).catch(() => null);
+          const ownedJobIds = new Set<string>([...jobsMap.keys(), ...interviewsMap.keys()]);
+          fallbackApps?.docs.forEach((d) => {
+            const data = d.data() as CandidateApplicationRecord;
+            const jId = data.jobId || data.interviewId || '';
+            if (!ownedJobIds.size || ownedJobIds.has(jId)) {
+              appsMap.set(d.id, { id: d.id, ...data });
+            }
+          });
+        }
+      }
+
+      const finalJobs = Array.from(jobsMap.values());
+      const finalInterviews = Array.from(interviewsMap.values());
+      setJobDocs(finalJobs);
+      setInterviews(finalInterviews);
+
+      // Deduplicate applications by (candidateEmail + jobId), keeping latest statusUpdatedAt
+      const dedupApps = new Map<string, CandidateApplicationRecord>();
+      appsMap.forEach((app) => {
+        const email = (app.candidateEmail || '').toLowerCase().trim();
+        const jId = app.jobId || app.interviewId || '';
+        const key = email && jId ? `${email}_${jId}` : app.id;
+        const existing = dedupApps.get(key);
+        if (!existing || toMillis(app.statusUpdatedAt) > toMillis(existing.statusUpdatedAt)) {
+          dedupApps.set(key, app);
+        }
+      });
+
+      const sortedApps = Array.from(dedupApps.values()).sort(
+        (a, b) => toMillis(b.appliedAt || b.createdAt) - toMillis(a.appliedAt || a.createdAt)
+      );
+      setApplications(sortedApps);
+
+      try {
+        sessionStorage.setItem(
+          cacheKey,
+          JSON.stringify({
+            ts: Date.now(),
+            jobDocs: finalJobs,
+            interviews: finalInterviews,
+            applications: sortedApps,
+            totalVaultCandidates: vaultCount,
+          })
+        );
+      } catch {
+        // ignore quota errors
+      }
+    } catch (err) {
+      console.error('Error loading ATS dashboard data:', err);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, [user, userProfile]);
 
   useEffect(() => {
-    if (!user) {
-      setAttempts([]);
-      setLoadingAttempts(false);
-      return;
-    }
-
-    const interviewIds = interviews.map((interview) => interview.id);
-    if (interviewIds.length === 0) {
-      setAttempts([]);
-      setLoadingAttempts(false);
-      return;
-    }
-
-    setLoadingAttempts(true);
-
-    const attemptsByInterview = new Map<string, InterviewAttemptRecord[]>();
-    const initializedInterviews = new Set<string>();
-
-    const syncAttemptState = () => {
-      const mergedAttempts = Array.from(attemptsByInterview.values())
-        .flat()
-        .sort((left, right) => toMillis(right.submittedAt) - toMillis(left.submittedAt));
-      setAttempts(mergedAttempts);
-    };
-
-    const unsubscribers = interviewIds.map((interviewId) => {
-      const attemptsQuery = collection(db, 'interviews', interviewId, 'attempts');
-      return onSnapshot(
-        attemptsQuery,
-        (snapshot) => {
-          attemptsByInterview.set(
-            interviewId,
-            snapshot.docs.map((snapshotDoc) => ({
-              id: snapshotDoc.id,
-              ...snapshotDoc.data(),
-            } as InterviewAttemptRecord))
-          );
-          syncAttemptState();
-
-          if (!initializedInterviews.has(interviewId)) {
-            initializedInterviews.add(interviewId);
-            if (initializedInterviews.size === interviewIds.length) {
-              setLoadingAttempts(false);
-            }
-          }
-        },
-        (error) => {
-          console.error('Error fetching interview attempts:', error);
-          attemptsByInterview.set(interviewId, []);
-          syncAttemptState();
-
-          if (!initializedInterviews.has(interviewId)) {
-            initializedInterviews.add(interviewId);
-            if (initializedInterviews.size === interviewIds.length) {
-              setLoadingAttempts(false);
-            }
-          }
-        }
-      );
-    });
-
-    return () => {
-      unsubscribers.forEach((unsubscribe) => unsubscribe());
-    };
-  }, [interviews, user]);
+    fetchDashboardData(false);
+  }, [fetchDashboardData]);
 
   const dashboardRoles = useMemo<DashboardRoleEntry[]>(() => {
     const roleMap = new Map<string, DashboardRoleEntry>();
@@ -489,7 +445,7 @@ const RecruiterDashboard: React.FC = () => {
         sourceLabel: 'Job Post',
         hasJobDoc: true,
         hasInterviewDoc: false,
-        candidateEmails: [],
+        candidateEmails: job.candidateEmails || [],
       });
     });
 
@@ -530,187 +486,126 @@ const RecruiterDashboard: React.FC = () => {
       }
     });
 
-    apiJobs.forEach((job: any) => {
-      if (!roleMap.has(job.id)) {
-        roleMap.set(job.id, {
-          id: job.id,
-          title: job.title || 'Untitled Role',
-          location: job.location || job.city || 'Remote',
-          companyName: job.companyName || job.company,
-          category: job.department || job.category || 'General',
-          employmentType: job.employmentType || 'Full-time',
-          status: job.status || 'Active',
-          isActive: job.isActive,
-          createdAt: job.createdAt,
-          deadline: job.deadline || job.applyDeadline,
-          sourceLabel: 'Synced',
-          hasJobDoc: false,
-          hasInterviewDoc: true,
-          candidateEmails: job.candidateEmails || [],
-        });
+    return Array.from(roleMap.values()).sort((left, right) => toMillis(right.createdAt) - toMillis(left.createdAt));
+  }, [interviews, jobDocs]);
+
+  const applicationsByJob = useMemo(() => {
+    const map = new Map<string, number>();
+    applications.forEach((app) => {
+      const jId = app.jobId || app.interviewId;
+      if (!jId) return;
+      map.set(jId, (map.get(jId) || 0) + 1);
+    });
+    return map;
+  }, [applications]);
+
+  const atsMetrics = useMemo(() => {
+    let underReview = 0;
+    let shortlisted = 0;
+    let scheduled = 0;
+    let external = 0;
+
+    applications.forEach((app) => {
+      const st = String(app.status || 'Under Review').toLowerCase();
+      if (st.includes('shortlist')) shortlisted += 1;
+      else if (st.includes('interview') || st.includes('round') || st.includes('scheduled')) scheduled += 1;
+      else if (!st || st.includes('review') || st.includes('pending') || st === 'new' || st === 'applied') underReview += 1;
+
+      if (
+        app.isExternalCandidate ||
+        app.candidateSource === 'external' ||
+        app.source === 'External Candidate Apply'
+      ) {
+        external += 1;
       }
     });
 
-    return Array.from(roleMap.values()).sort((left, right) => toMillis(right.createdAt) - toMillis(left.createdAt));
-  }, [interviews, jobDocs, apiJobs]);
-
-  const totalInvitedCandidates = useMemo(() => {
-    return dashboardRoles.reduce((acc, r) => acc + (r.candidateEmails?.length || 0), 0);
-  }, [dashboardRoles]);
-
-  const attemptsByInterview = useMemo(() => {
-    return attempts.reduce((accumulator, attempt) => {
-      if (!attempt.interviewId) return accumulator;
-      accumulator.set(attempt.interviewId, (accumulator.get(attempt.interviewId) || 0) + 1);
-      return accumulator;
-    }, new Map<string, number>());
-  }, [attempts]);
-
-  const pendingReviewCount = useMemo(() => {
-    return interviews.reduce((total, interview) => {
-      const invitedCount = interview.candidateEmails?.length || 0;
-      const submittedCount = attemptsByInterview.get(interview.id) || 0;
-      return total + Math.max(invitedCount - submittedCount, 0);
-    }, 0);
-  }, [attemptsByInterview, interviews]);
-
-  const activityData = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    const buckets = Array.from({ length: 7 }, (_, index) => {
-      const day = new Date(today);
-      day.setDate(today.getDate() - (6 - index));
-      const dayKey = getLocalDayKey(day);
-
-      return {
-        dayKey,
-        date: day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        roles: 0,
-        assessments: 0,
-        responses: 0,
-      };
-    });
-
-    const bucketMap = new Map(buckets.map((bucket) => [bucket.dayKey, bucket]));
-
-    const incrementBucket = (
-      value: TimestampLike,
-      key: 'roles' | 'assessments' | 'responses'
-    ) => {
-      const millis = toMillis(value);
-      if (!millis) return;
-
-      const bucketDate = new Date(millis);
-      bucketDate.setHours(0, 0, 0, 0);
-      const dayKey = getLocalDayKey(bucketDate);
-      const bucket = bucketMap.get(dayKey);
-      if (bucket) bucket[key] += 1;
+    return {
+      totalApps: applications.length,
+      underReview,
+      shortlisted,
+      scheduled,
+      external,
     };
+  }, [applications]);
 
-    dashboardRoles.forEach((role) => incrementBucket(role.createdAt, 'roles'));
-    tests.forEach((test) => incrementBucket(test.createdAt, 'assessments'));
-    attempts.forEach((attempt) => incrementBucket(attempt.submittedAt, 'responses'));
-
-    return buckets;
-  }, [attempts, dashboardRoles, tests]);
-
-  const hasActivity = useMemo(() => {
-    return (
-      dashboardRoles.length > 0 ||
-      attempts.length > 0 ||
-      tests.length > 0 ||
-      interviews.length > 0 ||
-      activityData.some(
-        (bucket) => bucket.roles > 0 || bucket.assessments > 0 || bucket.responses > 0
-      )
-    );
-  }, [attempts.length, dashboardRoles.length, tests.length, interviews.length, activityData]);
-
-  // Auto-switch to monthly if the last 7 days has no events, but current year month does
+  // Auto-switch to monthly if the last 7 days has no events
   useEffect(() => {
-    if (dashboardRoles.length > 0 || attempts.length > 0) {
+    if (dashboardRoles.length > 0 || applications.length > 0) {
       const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-      const hasRecentWeek = attempts.some(a => toMillis(a.submittedAt) >= sevenDaysAgo) ||
-                            dashboardRoles.some(r => toMillis(r.createdAt) >= sevenDaysAgo);
+      const hasRecentWeek =
+        applications.some((a) => toMillis(a.appliedAt || a.createdAt) >= sevenDaysAgo) ||
+        dashboardRoles.some((r) => toMillis(r.createdAt) >= sevenDaysAgo);
       if (!hasRecentWeek) {
         setTileTimeRange('monthly');
       }
     }
-  }, [attempts, dashboardRoles]);
+  }, [applications, dashboardRoles]);
 
-  // Recent activity stream across candidate responses, published jobs, and tests
   const recentActivities = useMemo(() => {
     const list: Array<{
       id: string;
-      type: 'response' | 'job' | 'assessment';
+      type: 'response' | 'job';
       title: string;
       subtitle: string;
       timestamp: TimestampLike;
       badgeText: string;
       badgeColor: string;
       href: string;
-      score?: number | string;
     }> = [];
 
-    attempts.forEach((att) => {
-      const candName = att.candidateName || att.candidateInfo?.name || att.candidateEmail || 'Candidate';
-      const roleTitle = att.interviewTitle || att.title || att.jobTitle || 'Role Opening';
+    applications.slice(0, 6).forEach((app) => {
+      const candName = app.candidateName || app.candidateEmail || 'Candidate';
+      const roleTitle = app.jobTitle || 'Role Opening';
+      const jId = app.jobId || app.interviewId;
+      const st = app.status || 'Under Review';
+      const isShortlisted = st.toLowerCase().includes('shortlist');
+      const isScheduled = st.toLowerCase().includes('interview') || st.toLowerCase().includes('scheduled');
+
       list.push({
-        id: `att_${att.id}`,
+        id: `app_${app.id}`,
         type: 'response',
-        title: `${candName} submitted response`,
-        subtitle: `Applied for ${roleTitle}`,
-        timestamp: att.submittedAt,
-        badgeText: att.status || 'Under Review',
-        badgeColor: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
-        href: '/recruiter/hot-leads',
-        score: att.matchScore || att.overallScore
+        title: `${candName} applied`,
+        subtitle: `${roleTitle}${app.isExternalCandidate ? ' • External' : ''}`,
+        timestamp: app.appliedAt || app.createdAt,
+        badgeText: st,
+        badgeColor: isShortlisted
+          ? 'bg-[#D4F82C] text-[#111215] border-[#8FB305]/30'
+          : isScheduled
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : 'bg-white text-[#575A51] border-[#E4E7DC]',
+        href: jId ? `/recruiter/interview/${jId}/responses` : '/recruiter/hot-leads',
       });
     });
 
-    dashboardRoles.forEach((role) => {
+    dashboardRoles.slice(0, 4).forEach((role) => {
       list.push({
         id: `role_${role.id}`,
         type: 'job',
-        title: `Job published: ${role.title}`,
-        subtitle: `${role.location || 'Remote'} • ${role.sourceLabel}`,
+        title: `Job posted: ${role.title}`,
+        subtitle: `${role.location || 'Remote'}`,
         timestamp: role.createdAt,
-        badgeText: role.isActive ? 'Active' : 'Live',
-        badgeColor: 'bg-[#D4F82C]/30 text-[#111215] border-[#8FB305]/30',
-        href: role.hasInterviewDoc ? `/recruiter/interviews` : `/recruiter/all-jobs`,
+        badgeText: isJobStatusActive(role) ? 'Active' : 'Inactive',
+        badgeColor: isJobStatusActive(role)
+          ? 'bg-[#D4F82C]/40 text-[#111215] border-[#8FB305]/30'
+          : 'bg-red-50 text-red-600 border-red-200',
+        href: `/recruiter/interview/${role.id}/responses`,
       });
     });
 
-    tests.forEach((test) => {
-      list.push({
-        id: `test_${test.id}`,
-        type: 'assessment',
-        title: `Screening Test: ${test.title || 'Assessment'}`,
-        subtitle: `${(test.questions || []).length} questions configured`,
-        timestamp: test.createdAt,
-        badgeText: 'Screening',
-        badgeColor: 'bg-purple-50 text-purple-700 border-purple-200',
-        href: '/recruiter/tests',
-      });
-    });
+    return list.sort((a, b) => toMillis(b.timestamp) - toMillis(a.timestamp)).slice(0, 5);
+  }, [applications, dashboardRoles]);
 
-    return list.sort((a, b) => toMillis(b.timestamp) - toMillis(a.timestamp)).slice(0, 4);
-  }, [attempts, dashboardRoles, tests]);
-
-  // Tile chart data computation
+  // Tile chart data computation (Jobs Posted, Shortlisted/Scheduled, Applications)
   const tileChartData = useMemo(() => {
     const now = new Date();
-
     const getDayKey = (date: Date) => {
       const year = date.getFullYear();
       const month = `${date.getMonth() + 1}`.padStart(2, '0');
       const day = `${date.getDate()}`.padStart(2, '0');
       return `${year}-${month}-${day}`;
     };
-
     const getMonthKey = (date: Date) => date.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
-
     const getYearKey = (date: Date) => `${date.getFullYear()}`;
 
     const grouped: Record<string, { jobs: number; interviews: number; responses: number }> = {};
@@ -737,22 +632,18 @@ const RecruiterDashboard: React.FC = () => {
         if (grouped[dayKey]) grouped[dayKey].jobs += 1;
       });
 
-      interviews.forEach((interview) => {
-        const millis = toMillis(interview.createdAt);
+      applications.forEach((app) => {
+        const millis = toMillis(app.appliedAt || app.createdAt);
         if (!millis) return;
         const date = new Date(millis);
         date.setHours(0, 0, 0, 0);
         const dayKey = getDayKey(date);
-        if (grouped[dayKey]) grouped[dayKey].interviews += 1;
-      });
-
-      attempts.forEach((attempt) => {
-        const millis = toMillis(attempt.submittedAt);
-        if (!millis) return;
-        const date = new Date(millis);
-        date.setHours(0, 0, 0, 0);
-        const dayKey = getDayKey(date);
-        if (grouped[dayKey]) grouped[dayKey].responses += 1;
+        if (!grouped[dayKey]) return;
+        grouped[dayKey].responses += 1;
+        const st = String(app.status || '').toLowerCase();
+        if (st.includes('shortlist') || st.includes('interview') || st.includes('scheduled')) {
+          grouped[dayKey].interviews += 1;
+        }
       });
 
       return buckets.map((b) => ({
@@ -768,7 +659,6 @@ const RecruiterDashboard: React.FC = () => {
       months.forEach((m) => {
         grouped[m] = { jobs: 0, interviews: 0, responses: 0 };
       });
-
       const currentYear = now.getFullYear();
 
       dashboardRoles.forEach((role) => {
@@ -780,22 +670,18 @@ const RecruiterDashboard: React.FC = () => {
         if (grouped[monthKey]) grouped[monthKey].jobs += 1;
       });
 
-      interviews.forEach((interview) => {
-        const millis = toMillis(interview.createdAt);
+      applications.forEach((app) => {
+        const millis = toMillis(app.appliedAt || app.createdAt);
         if (!millis) return;
         const date = new Date(millis);
         if (date.getFullYear() !== currentYear) return;
         const monthKey = getMonthKey(date);
-        if (grouped[monthKey]) grouped[monthKey].interviews += 1;
-      });
-
-      attempts.forEach((attempt) => {
-        const millis = toMillis(attempt.submittedAt);
-        if (!millis) return;
-        const date = new Date(millis);
-        if (date.getFullYear() !== currentYear) return;
-        const monthKey = getMonthKey(date);
-        if (grouped[monthKey]) grouped[monthKey].responses += 1;
+        if (!grouped[monthKey]) return;
+        grouped[monthKey].responses += 1;
+        const st = String(app.status || '').toLowerCase();
+        if (st.includes('shortlist') || st.includes('interview') || st.includes('scheduled')) {
+          grouped[monthKey].interviews += 1;
+        }
       });
 
       return months.map((m) => ({
@@ -817,25 +703,20 @@ const RecruiterDashboard: React.FC = () => {
     dashboardRoles.forEach((role) => {
       const millis = toMillis(role.createdAt);
       if (!millis) return;
-      const date = new Date(millis);
-      const yearKey = getYearKey(date);
+      const yearKey = getYearKey(new Date(millis));
       if (grouped[yearKey]) grouped[yearKey].jobs += 1;
     });
 
-    interviews.forEach((interview) => {
-      const millis = toMillis(interview.createdAt);
+    applications.forEach((app) => {
+      const millis = toMillis(app.appliedAt || app.createdAt);
       if (!millis) return;
-      const date = new Date(millis);
-      const yearKey = getYearKey(date);
-      if (grouped[yearKey]) grouped[yearKey].interviews += 1;
-    });
-
-    attempts.forEach((attempt) => {
-      const millis = toMillis(attempt.submittedAt);
-      if (!millis) return;
-      const date = new Date(millis);
-      const yearKey = getYearKey(date);
-      if (grouped[yearKey]) grouped[yearKey].responses += 1;
+      const yearKey = getYearKey(new Date(millis));
+      if (!grouped[yearKey]) return;
+      grouped[yearKey].responses += 1;
+      const st = String(app.status || '').toLowerCase();
+      if (st.includes('shortlist') || st.includes('interview') || st.includes('scheduled')) {
+        grouped[yearKey].interviews += 1;
+      }
     });
 
     return years.map((y) => ({
@@ -844,60 +725,49 @@ const RecruiterDashboard: React.FC = () => {
       interviews: grouped[y]?.interviews || 0,
       responses: grouped[y]?.responses || 0,
     }));
-  }, [attempts, dashboardRoles, interviews, tileTimeRange]);
+  }, [applications, dashboardRoles, tileTimeRange]);
 
-  const loading = loadingJobs || loadingInterviews || loadingTests || loadingAttempts;
+  const hasActivity = useMemo(
+    () => dashboardRoles.length > 0 || applications.length > 0,
+    [dashboardRoles.length, applications.length]
+  );
 
-  const getRoleStatus = (role: DashboardRoleEntry) => {
-    const isJobActive = isJobStatusActive(role);
-    if (!isJobActive) {
-      return {
-        label: 'Expired',
-        className:
-          'bg-red-100 dark:bg-red-500/10 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-500/20',
-      };
-    }
-
-    return {
-      label: 'Active',
-      className:
-        'bg-green-100 dark:bg-green-500/10 text-green-600 dark:text-green-400 border border-green-200 dark:border-green-500/20',
-    };
-  };
-
-  const activeJobPosts = dashboardRoles.filter((role) => getRoleStatus(role).label === 'Active');
-  const visibleJobPosts = activeJobPosts.slice(0, 4);
+  const activeJobPosts = dashboardRoles.filter((role) => isJobStatusActive(role));
+  const visibleJobPosts = activeJobPosts.slice(0, 5);
 
   const recruiterName =
     userProfile?.fullname ||
     user?.displayName ||
     user?.email?.split('@')[0] ||
-    'there';
+    'Recruiter';
 
   const quickActions = [
     {
-      label: 'Create Job',
-      description: 'Questions and invites.',
+      label: 'Post New Job',
+      description: 'Create job & share apply link.',
       href: '/recruiter/interview/create',
-      icon: Video,
+      icon: Plus,
       resource: 'interviews' as RateLimitResource,
     },
-    ...(isTrialActive
-      ? [
-          {
-            label: 'Create Assessment',
-            description: 'Screening test setup.',
-            href: '/recruiter/tests/create?type=aptitude',
-            icon: ClipboardList,
-            resource: 'assessments' as RateLimitResource,
-          },
-        ]
-      : []),
     {
-      label: 'Manage Interviews',
-      description: 'Workflows and reports.',
-      href: '/recruiter/interviews',
-      icon: ListChecks,
+      label: 'Add Candidate',
+      description: 'Enroll & upload resume.',
+      href: '/recruiter/add-candidate',
+      icon: UserPlus,
+      resource: null,
+    },
+    {
+      label: 'Candidate Responses',
+      description: 'Review applicants & schedule.',
+      href: '/recruiter/hot-leads',
+      icon: Flame,
+      resource: null,
+    },
+    {
+      label: 'All Candidates',
+      description: 'Search talent vault & receipts.',
+      href: '/recruiter/resume-dump',
+      icon: Archive,
       resource: null,
     },
   ];
@@ -913,46 +783,47 @@ const RecruiterDashboard: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-[11px] font-semibold tracking-wider uppercase text-[#575A51] shadow-xs">
             <span className="h-1.5 w-1.5 rounded-full bg-[#8FB305] animate-pulse" />
-            01 • RECRUITER DESK • OVERVIEW
+            01 • RECRUITER DESK • ATS OVERVIEW
           </div>
           <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">
             Welcome back, {recruiterName}
           </h1>
           <p className="mt-1 text-sm text-[#575A51]">
-            Track candidate pipeline flow, interview schedules, and active job requisitions in real time.
+            Live overview of active jobs, candidate applications, shortlists, and scheduled interviews.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => fetchDashboardData(true)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#111215] shadow-xs transition-colors hover:bg-[#F8F9F5] cursor-pointer disabled:opacity-50"
+            title="Refresh ATS dashboard stats"
+          >
+            <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+          </button>
           <Link
             to="/recruiter/interview/create"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#202227]"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] px-4 py-2 text-xs font-semibold !text-white shadow-xs transition-colors hover:bg-[#202227]"
           >
             <Plus size={14} className="text-[#D4F82C]" />
             <span>Create Job</span>
           </Link>
-          {isTrialActive && (
-            <Link
-              to="/recruiter/tests/create?type=aptitude"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-4 py-2.5 text-xs font-semibold text-[#111215] shadow-xs transition-colors hover:bg-[#F8F9F5]"
-            >
-              <span>Create Assessment</span>
-              <ArrowUpRight size={14} className="text-[#73766C]" />
-            </Link>
-          )}
         </div>
       </section>
 
-      {/* 5 High-Impact Metric Cards */}
+      {/* 5 High-Impact ATS Metric Cards */}
       <section className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3.5 sm:gap-4">
-        {/* Card 1: All Job Postings */}
+        {/* Card 1: Active Job Postings */}
         <Link
           to="/recruiter/all-jobs"
           className="group relative flex flex-col justify-between rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#111215]/30 hover:shadow-md"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
-              All Job Postings
+              Active Jobs
             </span>
             <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] transition-colors group-hover:bg-[#111215] group-hover:text-[#D4F82C]">
               <BriefcaseBusiness size={13} />
@@ -960,23 +831,22 @@ const RecruiterDashboard: React.FC = () => {
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#111215]">
-              {dashboardRoles.length}
+              {activeJobPosts.length}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-[#D4F82C] px-2.5 py-0.5 text-[11px] font-bold text-[#111215]">
-              <span className="h-1 w-1 rounded-full bg-[#8FB305]" />
-              {activeJobPosts.length} active
+              {dashboardRoles.length} total
             </span>
           </div>
         </Link>
 
-        {/* Card 2: Responses */}
+        {/* Card 2: Total Applications */}
         <Link
           to="/recruiter/hot-leads"
           className="group relative flex flex-col justify-between rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#111215]/30 hover:shadow-md"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
-              Responses
+              Applications
             </span>
             <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] transition-colors group-hover:bg-[#111215] group-hover:text-[#D4F82C]">
               <TrendingUp size={13} />
@@ -984,67 +854,68 @@ const RecruiterDashboard: React.FC = () => {
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#111215]">
-              {attempts.length}
+              {atsMetrics.totalApps}
             </span>
             <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 py-0.5 text-[11px] font-medium text-[#575A51]">
-              {attempts.length === 1 ? '1 report' : `${attempts.length} reports`}
+              {atsMetrics.external} external
             </span>
           </div>
         </Link>
 
-        {/* Card 3: Pending Review */}
-        <div className="relative flex flex-col justify-between rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs">
+        {/* Card 3: Under Review */}
+        <Link
+          to="/recruiter/hot-leads"
+          className="group relative flex flex-col justify-between rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#111215]/30 hover:shadow-md"
+        >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
-              Pending
+              Under Review
             </span>
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#FEF3C7] bg-[#FFFBEB] text-[#D97706]">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] transition-colors group-hover:bg-[#111215] group-hover:text-[#D4F82C]">
               <Clock size={13} />
             </div>
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#111215]">
-              {pendingReviewCount}
+              {atsMetrics.underReview}
             </span>
-            <span className="inline-flex items-center rounded-full border border-[#FDE68A] bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-semibold text-[#92400E]">
+            <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 py-0.5 text-[11px] font-medium text-[#575A51]">
               awaiting review
             </span>
           </div>
-        </div>
+        </Link>
 
-        {/* Card 4: Assessments (Free Trial Only) */}
-        {isTrialActive && (
+        {/* Card 4: Shortlisted & Scheduled */}
         <Link
-          to="/recruiter/tests"
+          to="/recruiter/hot-leads"
           className="group relative flex flex-col justify-between rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#111215]/30 hover:shadow-md"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
-              Assessments
+              Shortlisted
             </span>
             <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] transition-colors group-hover:bg-[#111215] group-hover:text-[#D4F82C]">
-              <ClipboardList size={13} />
+              <CheckCircle2 size={13} />
             </div>
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#111215]">
-              {tests.length}
+              {atsMetrics.shortlisted}
             </span>
-            <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 py-0.5 text-[11px] font-medium text-[#575A51]">
-              screening tests
+            <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 py-0.5 text-[11px] font-semibold text-[#111215]">
+              {atsMetrics.scheduled} scheduled
             </span>
           </div>
         </Link>
-        )}
 
-        {/* Card 5: Candidates */}
+        {/* Card 5: All Candidates (Talent Vault) */}
         <Link
-          to="/recruiter/hot-leads"
+          to="/recruiter/resume-dump"
           className="group relative flex flex-col justify-between rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs transition-all hover:-translate-y-0.5 hover:border-[#111215]/30 hover:shadow-md col-span-2 sm:col-span-1"
         >
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
-              Candidates
+              All Candidates
             </span>
             <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] text-[#111215] transition-colors group-hover:bg-[#111215] group-hover:text-[#D4F82C]">
               <Users size={13} />
@@ -1052,10 +923,10 @@ const RecruiterDashboard: React.FC = () => {
           </div>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#111215]">
-              {totalInvitedCandidates}
+              {totalVaultCandidates}
             </span>
-            <span className="inline-flex items-center rounded-full border border-[#C7D2FE] bg-[#E0E7FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#3730A3]">
-              invited
+            <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 py-0.5 text-[11px] font-medium text-[#575A51]">
+              talent vault
             </span>
           </div>
         </Link>
@@ -1070,11 +941,11 @@ const RecruiterDashboard: React.FC = () => {
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full bg-[#8FB305]" />
                 <h3 className="text-base font-bold tracking-tight text-[#111215]">
-                  Pipeline Activity
+                  ATS Pipeline Activity
                 </h3>
               </div>
               <p className="mt-0.5 text-xs text-[#575A51]">
-                Real-time volume breakdown across jobs, video interviews, and candidate responses.
+                Volume breakdown across posted jobs, candidate applications, and shortlisted/scheduled rounds.
               </p>
             </div>
           </div>
@@ -1086,6 +957,11 @@ const RecruiterDashboard: React.FC = () => {
                   data={tileChartData}
                   timeRange={tileTimeRange}
                   onTimeRangeChange={setTileTimeRange}
+                  seriesLabels={{
+                    jobs: 'Jobs Posted',
+                    interviews: 'Shortlisted / Scheduled',
+                    responses: 'Applications',
+                  }}
                 />
 
                 {/* Recent Pipeline Activity Stream */}
@@ -1116,10 +992,10 @@ const RecruiterDashboard: React.FC = () => {
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="h-7 w-7 rounded-lg bg-white border border-[#E4E7DC] flex items-center justify-center shrink-0 text-[#111215] group-hover:bg-[#111215] group-hover:text-[#D4F82C] transition-colors">
-                              {act.type === 'response' ? <TrendingUp size={13} /> : act.type === 'job' ? <BriefcaseBusiness size={13} /> : <ClipboardList size={13} />}
+                              {act.type === 'response' ? <TrendingUp size={13} /> : <BriefcaseBusiness size={13} />}
                             </div>
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold text-[#111215] truncate group-hover:text-[#8FB305] transition-colors">
+                              <p className="text-xs font-semibold text-[#111215] truncate">
                                 {act.title}
                               </p>
                               <p className="text-[11px] text-[#73766C] truncate">
@@ -1129,11 +1005,6 @@ const RecruiterDashboard: React.FC = () => {
                           </div>
 
                           <div className="flex items-center gap-2.5 shrink-0 ml-3">
-                            {act.score !== undefined && act.score !== null && act.score !== '' && (
-                              <span className="text-[11px] font-bold text-[#111215] bg-[#D4F82C]/60 px-2 py-0.5 rounded-full">
-                                {typeof act.score === 'number' ? `${act.score}%` : act.score}
-                              </span>
-                            )}
                             <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${act.badgeColor}`}>
                               {act.badgeText}
                             </span>
@@ -1155,13 +1026,13 @@ const RecruiterDashboard: React.FC = () => {
                 <div>
                   <p className="text-sm font-semibold text-[#111215]">No live activity yet</p>
                   <p className="mt-1 max-w-sm text-xs text-[#575A51]">
-                    New recruiter activity will appear here automatically as jobs are published, assessments completed, and candidates respond.
+                    New recruiter activity will appear here as jobs are published and candidates apply.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <Link
                     to="/recruiter/interview/create"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-[#202227] transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] px-3.5 py-1.5 text-xs font-semibold !text-white shadow-xs hover:bg-[#202227] transition-colors"
                   >
                     <Plus size={12} className="text-[#D4F82C]" />
                     <span>Create First Job</span>
@@ -1170,7 +1041,7 @@ const RecruiterDashboard: React.FC = () => {
                     to="/recruiter/resume-dump"
                     className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-3.5 py-1.5 text-xs font-semibold text-[#111215] hover:bg-[#E4E7DC] transition-colors"
                   >
-                    <span>Import Candidates</span>
+                    <span>All Candidates</span>
                   </Link>
                 </div>
               </div>
@@ -1187,23 +1058,20 @@ const RecruiterDashboard: React.FC = () => {
                   Quick Actions
                 </h3>
                 <p className="mt-0.5 text-xs text-[#575A51]">
-                  Start a new recruitment workflow in one tap.
+                  Jump to core ATS workflows in one tap.
                 </p>
               </div>
               <div className="h-2 w-2 rounded-full bg-[#D4F82C]" />
             </div>
 
-            <div className="mt-5 space-y-3">
+            <div className="mt-5 space-y-2.5">
               {quickActions.map((action, index) => {
                 const ActionIcon = action.icon;
                 const limitReached = action.resource ? isRateLimitReached(rateLimitStatus, action.resource) : false;
-
                 const iconStyles =
                   index === 0
                     ? 'border-[#111215] bg-[#111215] text-[#D4F82C]'
-                    : index === 1
-                      ? 'border-[#E4E7DC] bg-[#F8F9F5] text-[#8FB305]'
-                      : 'border-[#E4E7DC] bg-[#F8F9F5] text-[#111215]';
+                    : 'border-[#E4E7DC] bg-[#F8F9F5] text-[#111215]';
 
                 return (
                   <Link
@@ -1215,12 +1083,12 @@ const RecruiterDashboard: React.FC = () => {
                       messageBox.showWarning(getRateLimitReachedMessage(action.resource));
                     }}
                     aria-disabled={limitReached}
-                    className={`group flex items-center gap-3.5 rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5]/50 p-3.5 text-left transition-all hover:border-[#111215] hover:bg-white hover:shadow-sm ${
+                    className={`group flex items-center gap-3.5 rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5]/50 p-3 text-left transition-all hover:border-[#111215] hover:bg-white hover:shadow-sm ${
                       limitReached ? 'cursor-not-allowed opacity-55' : ''
                     }`}
                   >
-                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${iconStyles}`}>
-                      <ActionIcon size={16} strokeWidth={2} />
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${iconStyles}`}>
+                      <ActionIcon size={15} strokeWidth={2} />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block text-xs font-bold text-[#111215]">
@@ -1240,9 +1108,9 @@ const RecruiterDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="mt-6 rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5] p-3.5 text-center">
+          <div className="mt-5 rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5] p-3.5 text-center">
             <span className="text-[11px] font-medium text-[#575A51]">
-              Need help streamlining hiring? Check our{' '}
+              View your live candidate board on{' '}
               <Link to="/active-jobs" className="font-bold text-[#111215] underline hover:text-[#8FB305]">
                 Public Jobs Board
               </Link>
@@ -1251,20 +1119,20 @@ const RecruiterDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* Existing Job Posts Table Card */}
+      {/* Active Job Posts Table Card */}
       <section className="rounded-3xl border border-[#E4E7DC] bg-white overflow-hidden shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-6 py-5 border-b border-[#E4E7DC]">
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-base font-bold tracking-tight text-[#111215]">
-                Existing Job Posts
+                Active Job Posts
               </h2>
               <span className="inline-flex items-center rounded-full bg-[#F8F9F5] border border-[#E4E7DC] px-2.5 py-0.5 text-[11px] font-semibold text-[#575A51]">
                 {visibleJobPosts.length} shown
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[#575A51]">
-              Interview-created roles and synced job posts appear here automatically.
+              Quick access to responses and Kanban pipeline for your active jobs.
             </p>
           </div>
 
@@ -1283,18 +1151,18 @@ const RecruiterDashboard: React.FC = () => {
               <BriefcaseBusiness size={18} />
             </div>
             <p className="text-sm font-semibold text-[#111215]">
-              No active recruiter-owned roles are live yet
+              No active jobs posted yet
             </p>
             <p className="mt-1 text-xs text-[#73766C]">
-              Create an interview role or import openings to start receiving candidates.
+              Post a job opening to start receiving candidate applications.
             </p>
             <div className="mt-4">
               <Link
                 to="/recruiter/interview/create"
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#202227]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#111215] px-4 py-2 text-xs font-semibold !text-white shadow-xs hover:bg-[#202227]"
               >
                 <Plus size={13} className="text-[#D4F82C]" />
-                <span>Create First Role</span>
+                <span>Create First Job</span>
               </Link>
             </div>
           </div>
@@ -1307,7 +1175,7 @@ const RecruiterDashboard: React.FC = () => {
                     Job Title
                   </th>
                   <th className="px-6 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
-                    Source
+                    Applied
                   </th>
                   <th className="px-6 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-[#73766C]">
                     Posted Date
@@ -1322,13 +1190,11 @@ const RecruiterDashboard: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-[#E4E7DC] bg-white">
                 {visibleJobPosts.map((role) => {
-                  const roleStatus = getRoleStatus(role);
-                  const isActive = roleStatus.label === 'Active';
-
+                  const applied = applicationsByJob.get(role.id) || 0;
                   return (
                     <tr key={role.id} className="group hover:bg-[#F8F9F5]/70 transition-colors">
                       <td className="px-6 py-4">
-                        <div className="font-semibold text-sm text-[#111215] group-hover:text-[#8FB305] transition-colors">
+                        <div className="font-semibold text-sm text-[#111215]">
                           {role.title}
                         </div>
                         <div className="mt-0.5 text-xs text-[#73766C]">
@@ -1336,37 +1202,35 @@ const RecruiterDashboard: React.FC = () => {
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-6 py-4">
-                        <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 py-0.5 text-[11px] font-semibold text-[#575A51]">
-                          {role.sourceLabel}
+                        <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2.5 py-0.5 text-[11px] font-semibold text-[#111215]">
+                          {applied} {applied === 1 ? 'applicant' : 'applicants'}
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-6 py-4 text-xs font-medium text-[#73766C]">
                         {formatDate(role.createdAt)}
                       </td>
                       <td className="whitespace-nowrap px-6 py-4">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                            isActive
-                              ? 'bg-[#D4F82C] text-[#111215]'
-                              : 'bg-red-100 text-red-700'
-                          }`}
-                        >
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              isActive ? 'bg-[#8FB305]' : 'bg-red-500'
-                            }`}
-                          />
-                          {roleStatus.label}
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#D4F82C] px-2.5 py-0.5 text-[11px] font-bold text-[#111215]">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#8FB305]" />
+                          Active
                         </span>
                       </td>
                       <td className="whitespace-nowrap px-6 py-4 text-right">
-                        <Link
-                          to={role.hasInterviewDoc ? `/recruiter/interviews` : `/recruiter/all-jobs`}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#111215] hover:text-[#8FB305] transition-colors"
-                        >
-                          <span>Manage</span>
-                          <ArrowRight size={12} />
-                        </Link>
+                        <div className="inline-flex items-center gap-2">
+                          <Link
+                            to={`/recruiter/interview/${role.id}/responses`}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-xs font-semibold text-[#111215] hover:bg-[#F8F9F5] transition-colors"
+                          >
+                            <span>Responses</span>
+                          </Link>
+                          <Link
+                            to={`/recruiter/interview/${role.id}/kanban`}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#111215] px-3 py-1 text-xs font-semibold !text-white hover:bg-[#202227] transition-colors"
+                          >
+                            <span>Kanban</span>
+                            <ArrowRight size={12} className="text-[#D4F82C]" />
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1381,7 +1245,6 @@ const RecruiterDashboard: React.FC = () => {
       <div className="rounded-3xl border border-[#E4E7DC] bg-white overflow-hidden shadow-xs">
         <RecruiterTeamPanel />
       </div>
-
     </div>
   );
 };

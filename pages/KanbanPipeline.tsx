@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   collection,
   query,
@@ -10,6 +10,7 @@ import {
   addDoc,
   serverTimestamp,
   onSnapshot,
+  limit,
 } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
@@ -173,12 +174,17 @@ const getAvatarStyle = (name: string) => {
 };
 
 export default function KanbanPipeline() {
+  const { interviewId: routeInterviewId } = useParams<{ interviewId?: string }>();
   const { user, userProfile } = useAuth();
   const messageBox = useMessageBox();
   const { isTrialActive } = useFreeTrial();
 
   const [jobs, setJobs] = useState<PipelineJob[]>([]);
-  const [selectedJobId, setSelectedJobId] = useState<string>('');
+  const [selectedJobId, setSelectedJobId] = useState<string>(routeInterviewId || '');
+
+  useEffect(() => {
+    setSelectedJobId(routeInterviewId || '');
+  }, [routeInterviewId]);
   const [allLeads, setAllLeads] = useState<PipelineCandidate[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [isUpdatingStage, setIsUpdatingStage] = useState<boolean>(false);
@@ -336,8 +342,9 @@ export default function KanbanPipeline() {
       currentJobsList = Array.from(mergedMap.values());
       setJobs(currentJobsList);
 
-      // Keep current selection if still valid; do not auto-select a job on initial load
+      // Keep current selection if still valid; preserve routeInterviewId when opened from a job's Kanban tab
       setSelectedJobId((prev) => {
+        if (routeInterviewId) return routeInterviewId;
         if (!prev || prev === 'all' || !mergedMap.has(prev)) {
           return '';
         }
@@ -563,11 +570,11 @@ export default function KanbanPipeline() {
 
     const unsubs: (() => void)[] = [];
 
-    // A. Query Jobs & Interviews
+    // A. Query Jobs & Interviews (capped for Firebase read optimization)
     if (isAdmin) {
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'interviews')),
+          query(collection(db, 'interviews'), limit(80)),
           (snap) => {
             interviewsBySource['all'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
             mergeAllData();
@@ -577,7 +584,7 @@ export default function KanbanPipeline() {
       );
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'jobs')),
+          query(collection(db, 'jobs'), limit(80)),
           (snap) => {
             directJobsBySource['all'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
             mergeAllData();
@@ -589,7 +596,7 @@ export default function KanbanPipeline() {
       if (primaryUid) {
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'interviews'), where('teamId', '==', primaryUid)),
+            query(collection(db, 'interviews'), where('teamId', '==', primaryUid), limit(60)),
             (snap) => {
               interviewsBySource['team'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               mergeAllData();
@@ -599,7 +606,7 @@ export default function KanbanPipeline() {
         );
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'jobs'), where('teamId', '==', primaryUid)),
+            query(collection(db, 'jobs'), where('teamId', '==', primaryUid), limit(60)),
             (snap) => {
               directJobsBySource['team'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               mergeAllData();
@@ -608,7 +615,7 @@ export default function KanbanPipeline() {
         );
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid)),
+            query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid), limit(60)),
             (snap) => {
               interviewsBySource['primary'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               mergeAllData();
@@ -618,7 +625,7 @@ export default function KanbanPipeline() {
         );
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid)),
+            query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid), limit(60)),
             (snap) => {
               directJobsBySource['primary'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               mergeAllData();
@@ -630,7 +637,7 @@ export default function KanbanPipeline() {
       if (userUid && userUid !== primaryUid) {
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'interviews'), where('recruiterUID', '==', userUid)),
+            query(collection(db, 'interviews'), where('recruiterUID', '==', userUid), limit(50)),
             (snap) => {
               interviewsBySource['user'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               mergeAllData();
@@ -640,7 +647,7 @@ export default function KanbanPipeline() {
         );
         unsubs.push(
           onSnapshot(
-            query(collection(db, 'jobs'), where('recruiterUID', '==', userUid)),
+            query(collection(db, 'jobs'), where('recruiterUID', '==', userUid), limit(50)),
             (snap) => {
               directJobsBySource['user'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               mergeAllData();
@@ -650,10 +657,12 @@ export default function KanbanPipeline() {
       }
     }
 
-    // B. Query Candidate Applications
+    // B. Query Candidate Applications (scoped to routeInterviewId when opened for a specific job)
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'candidateApplications')),
+        routeInterviewId
+          ? query(collection(db, 'candidateApplications'), where('jobId', '==', routeInterviewId), limit(200))
+          : query(collection(db, 'candidateApplications'), limit(150)),
         (snap) => {
           candidateAppsList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           mergeAllData();
@@ -663,7 +672,9 @@ export default function KanbanPipeline() {
     );
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'jobApplications')),
+        routeInterviewId
+          ? query(collection(db, 'jobApplications'), where('jobId', '==', routeInterviewId), limit(200))
+          : query(collection(db, 'jobApplications'), limit(150)),
         (snap) => {
           jobAppsList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           mergeAllData();
@@ -675,7 +686,7 @@ export default function KanbanPipeline() {
     // C. Query Profiles for Resumes
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'resumeDumpCandidates')),
+        query(collection(db, 'resumeDumpCandidates'), limit(150)),
         (snap) => {
           const map = new Map<string, any>();
           snap.docs.forEach((d) => {
@@ -693,7 +704,7 @@ export default function KanbanPipeline() {
     // D. Deleted Applications Tombstones
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'deletedApplications')),
+        query(collection(db, 'deletedApplications'), limit(150)),
         (snap) => {
           const s = new Set<string>();
           snap.docs.forEach((d) => {
@@ -1077,7 +1088,13 @@ export default function KanbanPipeline() {
             </div>
             <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215] flex items-center gap-2.5 flex-wrap">
               <Kanban className="w-6 h-6 text-[#111215]" />
-              <span>Pipeline Kanban & Funnel Analysis</span>
+              <span>
+                {routeInterviewId && selectedJobTitle !== 'Select a Job...'
+                  ? `${selectedJobTitle} — Kanban`
+                  : routeInterviewId
+                  ? 'Job Kanban Pipeline'
+                  : 'Pipeline Kanban & Funnel Analysis'}
+              </span>
               <span className="text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#D4F82C] text-[#111215] border border-[#8FB305]/30">
                 ATS PRO
               </span>
@@ -1089,7 +1106,7 @@ export default function KanbanPipeline() {
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             <Link
-              to="/recruiter/leads"
+              to={routeInterviewId ? `/recruiter/interview/${routeInterviewId}/responses` : '/recruiter/leads'}
               className="inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-4 py-2 text-xs font-semibold text-[#111215] shadow-xs transition-colors hover:bg-[#F8F9F5]"
             >
               <span>Table View</span>
@@ -1207,7 +1224,8 @@ export default function KanbanPipeline() {
 
           {/* Right Toolbar: Job Dropdown, Match Score */}
           <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-            {/* Searchable Target Job Dropdown */}
+            {/* Searchable Target Job Dropdown (hidden when viewing a specific job's Kanban route) */}
+            {!routeInterviewId && (
             <div className="relative shrink-0" ref={jobDropdownRef}>
               <button
                 type="button"
@@ -1302,6 +1320,7 @@ export default function KanbanPipeline() {
                 </div>
               )}
             </div>
+            )}
 
             {/* Min Match Score Filter (Free Trial Only) */}
             {isTrialActive && (

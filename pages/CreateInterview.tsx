@@ -676,7 +676,11 @@ const CreateInterview: React.FC = () => {
 
     if (parsed.customFields && Array.isArray(parsed.customFields)) {
       parsed.customFields.forEach(cf => {
-        const keyLower = cf.key.trim().toLowerCase();
+        const rawKey = typeof cf?.key === 'string' ? cf.key.trim() : String(cf?.key ?? '').trim();
+        const rawVal = typeof cf?.value === 'string' ? cf.value.trim() : cf?.value != null ? String(cf.value).trim() : '';
+        if (!rawKey || !rawVal) return;
+
+        const keyLower = rawKey.toLowerCase();
         if (
           keyLower === 'company name' ||
           keyLower === 'company' ||
@@ -685,7 +689,7 @@ const CreateInterview: React.FC = () => {
           keyLower === 'employer' ||
           keyLower === 'organization'
         ) {
-          if (!extractedCompanyName) extractedCompanyName = cf.value.trim();
+          if (!extractedCompanyName) extractedCompanyName = rawVal;
         } else if (
           keyLower.includes('job no') ||
           keyLower.includes('job number') ||
@@ -693,13 +697,13 @@ const CreateInterview: React.FC = () => {
           keyLower.includes('req id') ||
           keyLower.includes('requisition')
         ) {
-          if (!extractedJobNo) extractedJobNo = cf.value.trim();
+          if (!extractedJobNo) extractedJobNo = rawVal;
         } else if (companyProfileKeys.some(k => keyLower.includes(k))) {
           // Handled by compileCompanyProfile
         } else if (isStandardFieldKey(keyLower)) {
           // Do not add recognized standard fields into custom fields
         } else {
-          remainingCustomFields.push(cf);
+          remainingCustomFields.push({ key: rawKey, value: rawVal });
         }
       });
     }
@@ -749,10 +753,12 @@ const CreateInterview: React.FC = () => {
         parsed.employmentType.toLowerCase().includes('contract') ? 'Contract' :
         parsed.employmentType.toLowerCase().includes('intern') ? 'Internship' : 'Full-time'
       ) : (prev.employmentType || 'Full-time'),
-      minExperience: parsed.minExperience !== undefined ? Number(parsed.minExperience) : prev.minExperience,
-      maxExperience: parsed.maxExperience !== undefined ? Number(parsed.maxExperience) : prev.maxExperience,
-      experience: parsed.minExperience !== undefined ? Number(parsed.minExperience) : prev.experience,
-      skills: parsed.skills || (parsed.technicalSkills && parsed.softSkills ? `${parsed.technicalSkills}, ${parsed.softSkills}` : prev.skills),
+      minExperience: parsed.minExperience !== undefined && parsed.minExperience !== null ? Number(parsed.minExperience) : prev.minExperience,
+      maxExperience: parsed.maxExperience !== undefined && parsed.maxExperience !== null ? Number(parsed.maxExperience) : prev.maxExperience,
+      experience: parsed.minExperience !== undefined && parsed.minExperience !== null ? Number(parsed.minExperience) : prev.experience,
+      skills: Array.isArray(parsed.skills)
+        ? parsed.skills.filter(Boolean).join(', ')
+        : (parsed.skills || (parsed.technicalSkills && parsed.softSkills ? `${parsed.technicalSkills}, ${parsed.softSkills}` : prev.skills)),
       // Minimum education level is strictly selected manually by selectors only (do not auto-fill from JD)
       education: prev.education,
       salaryRange: parsed.salaryRange || (parsed.minSalary && parsed.maxSalary ? `${parsed.minSalary} - ${parsed.maxSalary}` : (prev as any).salaryRange || ''),

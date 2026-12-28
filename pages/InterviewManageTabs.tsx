@@ -10,6 +10,7 @@ const InterviewManageTabs: React.FC<InterviewManageTabsProps> = ({ interviewId }
   const tabs = [
     { label: 'Overview', href: `/recruiter/interview/${interviewId}/overview`, icon: 'fas fa-layer-group' },
     { label: 'Responses', href: `/recruiter/interview/${interviewId}/responses`, icon: 'fas fa-inbox' },
+    { label: 'Kanban', href: `/recruiter/interview/${interviewId}/kanban`, icon: 'fas fa-columns' },
   ];
 
   return (

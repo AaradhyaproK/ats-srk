@@ -65,6 +65,8 @@ function localServerlessPlugin(mode: string): Plugin {
           handlerModule = await import('./api/jobs.js');
         } else if (pathname === '/api/bedrock' || pathname === '/api/ai') {
           handlerModule = await import('./api/bedrock.js');
+        } else if (pathname === '/api/parse-jd') {
+          handlerModule = await import('./api/parse-jd.js');
         } else if (pathname === '/api/deepgram' || pathname === '/api/deepgram-tts' || pathname === '/api/deepgram-transcribe') {
           handlerModule = await import('./api/deepgram.js');
         } else if (

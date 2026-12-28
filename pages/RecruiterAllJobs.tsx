@@ -1078,7 +1078,7 @@ const RecruiterAllJobs: React.FC = () => {
   useEffect(() => {
     if (!invitingJob || !user) return;
     setLoadingDumpCandidates(true);
-    const q = query(collection(db, 'resumeDumpCandidates'));
+    const q = query(collection(db, 'resumeDumpCandidates'), limit(200));
 
     getDocs(q).then((snap) => {
       const list = snap.docs.map(snapshotDoc => {
@@ -1533,26 +1533,60 @@ const RecruiterAllJobs: React.FC = () => {
       setAppliedCountMap(resultMap);
     };
 
-    const appsQ = query(collection(db, 'candidateApplications'));
-    const unsubApps = onSnapshot(appsQ, (snap) => {
-      applicationsDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      recomputeAppliedMap();
-    }, (err) => {
-      console.warn('candidateApplications count listener error:', err);
-    });
+    const countCacheKey = 'srk_all_jobs_applied_counts_v1';
+    try {
+      const raw = sessionStorage.getItem(countCacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Date.now() - parsed.ts < 2 * 60 * 1000 && parsed.data) {
+          setAppliedCountMap(parsed.data);
+          return;
+        }
+      }
+    } catch {
+      // ignore cache read error
+    }
 
-    const respQ = query(collection(db, 'candidateResponses'));
-    const unsubResp = onSnapshot(respQ, (snap) => {
-      responsesDocs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      recomputeAppliedMap();
-    }, (err) => {
-      console.warn('candidateResponses count listener error:', err);
-    });
+    const appsQ = query(collection(db, 'candidateApplications'), limit(200));
+    const respQ = query(collection(db, 'candidateResponses'), limit(100));
 
-    return () => {
-      unsubApps();
-      unsubResp();
-    };
+    Promise.all([
+      getDocs(appsQ).catch(() => null),
+      getDocs(respQ).catch(() => null),
+    ]).then(([appsSnap, respSnap]) => {
+      if (appsSnap) {
+        applicationsDocs = appsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      }
+      if (respSnap) {
+        responsesDocs = respSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      }
+      recomputeAppliedMap();
+      try {
+        const map: Record<string, Set<string>> = {};
+        const addKey = (key: string | undefined, candKey: string) => {
+          if (!key) return;
+          if (!map[key]) map[key] = new Set();
+          map[key].add(candKey);
+        };
+        applicationsDocs.forEach((data: any) => {
+          const email = (data.candidateEmail || data.email || '').toLowerCase().trim() || data.id;
+          addKey(data.jobId, email);
+          addKey(data.interviewId, email);
+          addKey(data.jobAccessCode, email);
+        });
+        responsesDocs.forEach((data: any) => {
+          const email = (data.candidateEmail || data.email || '').toLowerCase().trim() || data.id;
+          addKey(data.jobId, email);
+          addKey(data.interviewId, email);
+          addKey(data.jobAccessCode, email);
+        });
+        const cachedObj: Record<string, number> = {};
+        Object.keys(map).forEach((k) => { cachedObj[k] = map[k].size; });
+        sessionStorage.setItem(countCacheKey, JSON.stringify({ ts: Date.now(), data: cachedObj }));
+      } catch {
+        // ignore quota errors
+      }
+    });
   }, []);
 
   const categoriesList = useMemo(() => {

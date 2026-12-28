@@ -11,6 +11,11 @@ interface StackedTileChartProps {
   data: TileData[];
   timeRange: 'weekly' | 'monthly' | 'yearly';
   onTimeRangeChange: (range: 'weekly' | 'monthly' | 'yearly') => void;
+  seriesLabels?: {
+    jobs: string;
+    interviews: string;
+    responses: string;
+  };
 }
 
 const TILE = 8;
@@ -45,7 +50,9 @@ export const StackedTileChart: React.FC<StackedTileChartProps> = ({
   data,
   timeRange,
   onTimeRangeChange,
+  seriesLabels,
 }) => {
+  const activeLabels = seriesLabels || SERIES_LABELS;
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const svgRef = useRef<SVGSVGElement>(null);
@@ -105,7 +112,7 @@ export const StackedTileChart: React.FC<StackedTileChartProps> = ({
                 className="h-2.5 w-2.5 rounded-sm border border-[#E4E7DC]"
                 style={{ backgroundColor: COLORS[k] }}
               />
-              {SERIES_LABELS[k]}
+              {activeLabels[k]}
             </span>
           ))}
         </div>

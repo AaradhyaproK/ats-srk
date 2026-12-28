@@ -13,6 +13,7 @@ import {
   getDoc,
   serverTimestamp,
   addDoc,
+  limit,
 } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
@@ -695,7 +696,7 @@ export default function HotLeads() {
 
     if (isAdmin) {
       const unsubJobs = onSnapshot(
-        query(collection(db, 'interviews')),
+        query(collection(db, 'interviews'), limit(80)),
         (snap) => {
           interviewsBySource['all'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
@@ -705,7 +706,7 @@ export default function HotLeads() {
       unsubsJobsList.push(unsubJobs);
 
       const unsubDirectJobs = onSnapshot(
-        query(collection(db, 'jobs')),
+        query(collection(db, 'jobs'), limit(80)),
         (snap) => {
           directJobsBySource['all'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
@@ -715,25 +716,25 @@ export default function HotLeads() {
       unsubsJobsList.push(unsubDirectJobs);
     } else {
       if (primaryUid) {
-        const uTeamInt = onSnapshot(query(collection(db, 'interviews'), where('teamId', '==', primaryUid)), (snap) => {
+        const uTeamInt = onSnapshot(query(collection(db, 'interviews'), where('teamId', '==', primaryUid), limit(60)), (snap) => {
           interviewsBySource['team'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
         }, () => setLoading(false));
         unsubsJobsList.push(uTeamInt);
 
-        const uTeamJobs = onSnapshot(query(collection(db, 'jobs'), where('teamId', '==', primaryUid)), (snap) => {
+        const uTeamJobs = onSnapshot(query(collection(db, 'jobs'), where('teamId', '==', primaryUid), limit(60)), (snap) => {
           directJobsBySource['team'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
         });
         unsubsJobsList.push(uTeamJobs);
 
-        const uPrimInt = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid)), (snap) => {
+        const uPrimInt = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid), limit(60)), (snap) => {
           interviewsBySource['primary'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
         }, () => setLoading(false));
         unsubsJobsList.push(uPrimInt);
 
-        const uPrimJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid)), (snap) => {
+        const uPrimJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid), limit(60)), (snap) => {
           directJobsBySource['primary'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
         });
@@ -741,13 +742,13 @@ export default function HotLeads() {
       }
 
       if (userUid && userUid !== primaryUid) {
-        const uUserInt = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', userUid)), (snap) => {
+        const uUserInt = onSnapshot(query(collection(db, 'interviews'), where('recruiterUID', '==', userUid), limit(50)), (snap) => {
           interviewsBySource['user'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
         }, () => setLoading(false));
         unsubsJobsList.push(uUserInt);
 
-        const uUserJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', userUid)), (snap) => {
+        const uUserJobs = onSnapshot(query(collection(db, 'jobs'), where('recruiterUID', '==', userUid), limit(50)), (snap) => {
           directJobsBySource['user'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
           updateMergedJobs();
         });
@@ -771,7 +772,9 @@ export default function HotLeads() {
       mergeAllData();
     };
 
-    const appsQ = query(collection(db, 'candidateApplications'));
+    const appsQ = routeInterviewId
+      ? query(collection(db, 'candidateApplications'), where('jobId', '==', routeInterviewId), limit(200))
+      : query(collection(db, 'candidateApplications'), limit(150));
     const unsubApps = onSnapshot(
       appsQ,
       (snap) => {
@@ -781,7 +784,9 @@ export default function HotLeads() {
       () => updateMergedApplications()
     );
 
-    const jobAppsQ = query(collection(db, 'jobApplications'));
+    const jobAppsQ = routeInterviewId
+      ? query(collection(db, 'jobApplications'), where('jobId', '==', routeInterviewId), limit(200))
+      : query(collection(db, 'jobApplications'), limit(150));
     const unsubJobApps = onSnapshot(
       jobAppsQ,
       (snap) => {
@@ -791,8 +796,8 @@ export default function HotLeads() {
       () => updateMergedApplications()
     );
 
-    // C. Query All Candidate Profiles (skills, education, experience, resume texts)
-    const candsQ = query(collection(db, 'resumeDumpCandidates'));
+    // C. Query Candidate Profiles (capped for Firebase read optimization)
+    const candsQ = query(collection(db, 'resumeDumpCandidates'), limit(150));
     const unsubCands = onSnapshot(
       candsQ,
       (snap) => {
@@ -810,7 +815,7 @@ export default function HotLeads() {
     );
 
     // D. Query Deleted Applications (Tombstones across all devices / production)
-    const deletedAppsQ = query(collection(db, 'deletedApplications'));
+    const deletedAppsQ = query(collection(db, 'deletedApplications'), limit(150));
     const unsubDeleted = onSnapshot(
       deletedAppsQ,
       (snap) => {
@@ -836,7 +841,7 @@ export default function HotLeads() {
       unsubCands();
       unsubDeleted();
     };
-  }, [userUid, userTeamId, userParentRecruiterId, isAdmin, (userProfile as any)?.primaryRecruiterUID]);
+  }, [userUid, userTeamId, userParentRecruiterId, isAdmin, (userProfile as any)?.primaryRecruiterUID, routeInterviewId]);
 
   // ── Open Candidate Modal and fetch full resume ──
   const handleOpenCandidateModal = async (lead: HotLeadItem) => {

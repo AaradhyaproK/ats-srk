@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { collection, deleteDoc, deleteField, doc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { collection, deleteDoc, deleteField, doc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import * as pdfjsLib from 'pdfjs-dist';
 import * as mammoth from 'mammoth';
 import { Award, Ban, Building2, Clock, Edit3, Filter, GraduationCap, MapPin, Plus, Archive, Briefcase, Check, CheckCircle2, CheckSquare, ChevronDown, Copy, ExternalLink, FileText, Mail, MessageSquare, Phone, RotateCcw, Search, Send, SlidersHorizontal, Sparkles, Square, Trash2, UploadCloud, UserCheck, UserX, Wand2, X, XCircle } from 'lucide-react';
@@ -26,6 +27,7 @@ import { logTeamActivity } from '../services/auditService';
 import { dedupeCandidatesByIdentity } from '../services/candidateIdentity';
 import { deleteFromCloudinaryByUrls } from '../services/api';
 import { MorphResumeModal } from '../components/MorphResumeModal';
+import { parseCandidateSearchQueryAI, ParsedCandidateSearchFilters } from '../services/geminiService';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
@@ -577,8 +579,13 @@ const readResumeText = async (file: File) => {
 
 const ResumeDump: React.FC = () => {
   const { user, userProfile } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const messageBox = useMessageBox();
   const { isTrialActive } = useFreeTrial();
+  const [aiSearchQuery, setAiSearchQuery] = useState('');
+  const [aiSearchLoading, setAiSearchLoading] = useState(false);
+  const [aiActiveFilters, setAiActiveFilters] = useState<ParsedCandidateSearchFilters | null>(null);
   const [candidates, setCandidates] = useState<ResumeDumpCandidate[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -859,7 +866,7 @@ const ResumeDump: React.FC = () => {
       setJobs(combined);
     };
 
-    const qInterviews = query(collection(db, 'interviews'));
+    const qInterviews = query(collection(db, 'interviews'), limit(80));
     const unsubInterviews = onSnapshot(
       qInterviews,
       (snapshot) => {
@@ -907,7 +914,7 @@ const ResumeDump: React.FC = () => {
       }
     );
 
-    const qJobs = query(collection(db, 'jobs'));
+    const qJobs = query(collection(db, 'jobs'), limit(80));
     const unsubJobs = onSnapshot(
       qJobs,
       (snapshot) => {
@@ -969,7 +976,7 @@ const ResumeDump: React.FC = () => {
     }
 
     setLoading(true);
-    const candidatesQuery = query(collection(db, 'resumeDumpCandidates'));
+    const candidatesQuery = query(collection(db, 'resumeDumpCandidates'), limit(250));
 
     const unsubscribe = onSnapshot(
       candidatesQuery,
@@ -1606,13 +1613,104 @@ const ResumeDump: React.FC = () => {
       });
     }
 
+    // AI Smart Search Filters (1-Month Free Trial Only)
+    if (isTrialActive && aiActiveFilters) {
+      result = result.filter(candidate => {
+        const prof = (candidate as any).profile || {};
+        const fullText = [
+          candidate.name,
+          candidate.currentTitle,
+          candidate.sourceJobTitle,
+          candidate.domain,
+          ...(candidate.skills || []),
+          candidate.resumeText,
+          candidate.additionalText,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+
+        const terms = [...(aiActiveFilters.keywords || []), ...(aiActiveFilters.skills || [])]
+          .map(t => String(t).trim().toLowerCase())
+          .filter(Boolean);
+        if (terms.length > 0) {
+          const matchesAnyTerm = terms.some(term => {
+            if (fullText.includes(term)) return true;
+            const words = term.split(/\s+/).filter(w => w.length > 2);
+            return words.length > 1 && words.every(w => fullText.includes(w));
+          });
+          if (!matchesAnyTerm) return false;
+        }
+
+        if (aiActiveFilters.location && aiActiveFilters.location.trim()) {
+          const locTarget = aiActiveFilters.location.trim().toLowerCase();
+          const candLoc = `${candidate.location || ''} ${candidate.resumeText || ''}`.toLowerCase();
+          if (!candLoc.includes(locTarget)) return false;
+        }
+
+        if (aiActiveFilters.minExp !== undefined && aiActiveFilters.minExp !== null) {
+          const expYears = candidate.totalExperienceYears !== undefined && candidate.totalExperienceYears !== null
+            ? Number(candidate.totalExperienceYears)
+            : (parseFloat((candidate as any).experienceYears || '0') || 0);
+          if (expYears < Number(aiActiveFilters.minExp)) return false;
+        }
+
+        if (aiActiveFilters.maxExp !== undefined && aiActiveFilters.maxExp !== null) {
+          const expYears = candidate.totalExperienceYears !== undefined && candidate.totalExperienceYears !== null
+            ? Number(candidate.totalExperienceYears)
+            : (parseFloat((candidate as any).experienceYears || '0') || 0);
+          if (expYears > Number(aiActiveFilters.maxExp)) return false;
+        }
+
+        if (aiActiveFilters.maxSalaryMonthly !== undefined && aiActiveFilters.maxSalaryMonthly !== null) {
+          let monthly = Number(
+            (candidate as any).expectedSalaryMonthly ||
+            prof.expectedSalaryMonthly ||
+            (candidate as any).currentSalaryMonthly ||
+            prof.currentSalaryMonthly ||
+            0
+          );
+          if (!monthly) {
+            const rawSal = String(candidate.expectedSalary || candidate.currentSalary || '').replace(/,/g, '');
+            const numMatch = rawSal.match(/(\d+(?:\.\d+)?)/);
+            if (numMatch) {
+              let val = parseFloat(numMatch[1]);
+              if (/k\b/i.test(rawSal)) val *= 1000;
+              else if (/lpa|lac|lakh/i.test(rawSal)) val = (val * 100000) / 12;
+              monthly = val;
+            }
+          }
+          if (monthly <= 0 || monthly > Number(aiActiveFilters.maxSalaryMonthly)) return false;
+        }
+
+        if (aiActiveFilters.minSalaryMonthly !== undefined && aiActiveFilters.minSalaryMonthly !== null) {
+          const monthly = Number(
+            (candidate as any).expectedSalaryMonthly ||
+            prof.expectedSalaryMonthly ||
+            (candidate as any).currentSalaryMonthly ||
+            prof.currentSalaryMonthly ||
+            0
+          );
+          if (monthly < Number(aiActiveFilters.minSalaryMonthly)) return false;
+        }
+
+        if (aiActiveFilters.education && aiActiveFilters.education.trim()) {
+          const candEduText = getCandidateEduText(candidate);
+          if (!isEducationMatching(candEduText, aiActiveFilters.education.trim())) return false;
+        }
+
+        return true;
+      });
+    }
+
     return result;
-  }, [candidatesWithScores, searchTerm, statusFilter, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, educationQualFilter, educationSpecFilter, selectedEducation, sourceFilter, dateFilter, selectedJobId, strictGender, strictLocation, strictEducation, strictExperience]);
+  }, [candidatesWithScores, searchTerm, statusFilter, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, educationQualFilter, educationSpecFilter, selectedEducation, sourceFilter, dateFilter, selectedJobId, strictGender, strictLocation, strictEducation, strictExperience, isTrialActive, aiActiveFilters]);
 
   const isSearchOrFilterActive = useMemo(() => {
     return Boolean(
       selectedJobId !== 'all' ||
       searchTerm.trim() ||
+      (isTrialActive && aiActiveFilters) ||
       statusFilter !== 'available' ||
       employmentTypeFilter !== 'all' ||
       skillFilter !== 'all' ||
@@ -1625,7 +1723,7 @@ const ResumeDump: React.FC = () => {
       sourceFilter !== 'all' ||
       dateFilter !== 'all'
     );
-  }, [selectedJobId, searchTerm, statusFilter, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, sourceFilter, dateFilter]);
+  }, [selectedJobId, searchTerm, isTrialActive, aiActiveFilters, statusFilter, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, sourceFilter, dateFilter]);
 
 
   const totalPages = isSearchOrFilterActive
@@ -2146,7 +2244,7 @@ const ResumeDump: React.FC = () => {
               <span className="h-1.5 w-1.5 rounded-full bg-[#8FB305] animate-pulse" />
               <span>02 • Recruiter Library</span>
             </div>
-            <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">Resume Dump</h1>
+            <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">All Candidates</h1>
             <p className="mt-1 max-w-2xl text-xs sm:text-sm text-[#575A51]">
               Upload resumes once, extract candidate details, and keep Cloudinary links ready for upcoming interview creation. Mark candidates as Hired to exclude them from automated suggestions.
             </p>
@@ -2194,9 +2292,8 @@ const ResumeDump: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setSelectedUploadFiles([]);
-                setUploadModalExtraInfo('');
-                setIsUploadModalOpen(true);
+                const isAdminRoute = location.pathname.startsWith('/admin') || user?.role === 'admin';
+                navigate(isAdminRoute ? '/admin/add-candidate' : '/recruiter/add-candidate');
               }}
               className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#111215] px-4 font-semibold text-white transition-colors hover:bg-[#202227] shadow-xs text-xs"
             >
@@ -2610,6 +2707,124 @@ const ResumeDump: React.FC = () => {
               )}
             </button>
         </div>
+
+        {/* AI Smart Candidate Search (1-Month Free Trial Only) */}
+        {isTrialActive && (
+          <div className="flex flex-col gap-2 pt-1">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const q = aiSearchQuery.trim();
+                if (!q) {
+                  setAiActiveFilters(null);
+                  return;
+                }
+                setAiSearchLoading(true);
+                try {
+                  const parsed = await parseCandidateSearchQueryAI(q);
+                  setAiActiveFilters(parsed);
+                } catch {
+                  // Deterministic local fallback if AI endpoint is unavailable
+                  const lower = q.toLowerCase();
+                  const expRange = lower.match(/(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:yrs?|years?)/i);
+                  const singleExp = !expRange ? lower.match(/(\d+(?:\.\d+)?)\+?\s*(?:yrs?|years?)/i) : null;
+                  const salMatch = lower.match(/(?:under|below|upto|up to|max|<=?)\s*(?:rs\.?|inr|₹)?\s*(\d+(?:\.\d+)?)\s*(k|lpa|lac|lakh)?/i);
+                  const matchedCity = MAHARASHTRA_CITIES.find(c => lower.includes(c.toLowerCase()));
+                  let maxSal: number | null = null;
+                  if (salMatch) {
+                    let v = parseFloat(salMatch[1]);
+                    const unit = (salMatch[2] || '').toLowerCase();
+                    if (unit === 'k') v *= 1000;
+                    else if (unit.startsWith('l')) v = Math.round((v * 100000) / 12);
+                    maxSal = v;
+                  }
+                  const cleanedKeywords = q
+                    .replace(/(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:yrs?|years?)/gi, '')
+                    .replace(/(\d+(?:\.\d+)?)\+?\s*(?:yrs?|years?)/gi, '')
+                    .replace(/(?:under|below|upto|up to|max|<=?)\s*(?:rs\.?|inr|₹)?\s*\d+(?:\.\d+)?\s*(?:k|lpa|lac|lakh)?/gi, '')
+                    .replace(/\b(?:in|with|experience|exp|salary|ctc|and|for)\b/gi, ' ')
+                    .replace(matchedCity ? new RegExp(`\\b${matchedCity}\\b`, 'gi') : /$^/, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                  setAiActiveFilters({
+                    keywords: cleanedKeywords ? [cleanedKeywords] : [],
+                    location: matchedCity || undefined,
+                    minExp: expRange ? parseFloat(expRange[1]) : singleExp ? parseFloat(singleExp[1]) : null,
+                    maxExp: expRange ? parseFloat(expRange[2]) : null,
+                    maxSalaryMonthly: maxSal,
+                  });
+                } finally {
+                  setAiSearchLoading(false);
+                }
+              }}
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] p-1.5"
+            >
+              <div className="flex items-center gap-1.5 pl-2 text-[11px] font-bold text-[#111215] shrink-0">
+                <Sparkles size={13} className="text-[#5B7A00]" />
+                <span>AI Search</span>
+              </div>
+              <input
+                type="text"
+                value={aiSearchQuery}
+                onChange={(e) => setAiSearchQuery(e.target.value)}
+                placeholder='e.g. "mechanical engineer in Nashik with 2-4 yrs experience under 25k salary"'
+                className="h-8 flex-1 min-w-[220px] rounded-lg border border-[#E4E7DC] bg-white px-3 text-xs text-[#111215] outline-none placeholder:text-[#73766C] focus:border-[#111215]"
+              />
+              <button
+                type="submit"
+                disabled={aiSearchLoading}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-[#111215] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#202227] disabled:opacity-60"
+              >
+                <Wand2 size={12} className="text-[#D4F82C]" />
+                <span>{aiSearchLoading ? 'Filtering...' : 'AI Filter'}</span>
+              </button>
+              {aiActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiSearchQuery('');
+                    setAiActiveFilters(null);
+                  }}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[#E4E7DC] bg-white px-2.5 text-xs font-medium text-[#575A51] hover:text-[#111215]"
+                >
+                  <X size={12} />
+                  <span>Clear</span>
+                </button>
+              )}
+            </form>
+
+            {aiActiveFilters && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-semibold text-[#575A51]">AI Applied:</span>
+                {[...(aiActiveFilters.keywords || []), ...(aiActiveFilters.skills || [])].length > 0 && (
+                  <span className="rounded-full bg-[#111215] px-2.5 py-0.5 font-medium text-white">
+                    Role/Skills: {[...(aiActiveFilters.keywords || []), ...(aiActiveFilters.skills || [])].join(', ')}
+                  </span>
+                )}
+                {aiActiveFilters.location && (
+                  <span className="rounded-full border border-[#E4E7DC] bg-white px-2.5 py-0.5 font-medium text-[#111215]">
+                    Location: {aiActiveFilters.location}
+                  </span>
+                )}
+                {(aiActiveFilters.minExp != null || aiActiveFilters.maxExp != null) && (
+                  <span className="rounded-full border border-[#E4E7DC] bg-white px-2.5 py-0.5 font-medium text-[#111215]">
+                    Exp: {aiActiveFilters.minExp ?? 0}–{aiActiveFilters.maxExp ?? '+'} yrs
+                  </span>
+                )}
+                {aiActiveFilters.maxSalaryMonthly != null && (
+                  <span className="rounded-full border border-[#E4E7DC] bg-white px-2.5 py-0.5 font-medium text-[#111215]">
+                    Salary: ≤ ₹{Number(aiActiveFilters.maxSalaryMonthly).toLocaleString('en-IN')}/mo
+                  </span>
+                )}
+                {aiActiveFilters.education && (
+                  <span className="rounded-full border border-[#E4E7DC] bg-white px-2.5 py-0.5 font-medium text-[#111215]">
+                    Education: {aiActiveFilters.education}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* ROW 3: Dedicated Action Bar for Selected Candidates */}
         {selectedCandidateIds.length > 0 && (

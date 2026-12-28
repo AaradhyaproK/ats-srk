@@ -243,7 +243,11 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
 
     if (parsed.customFields && Array.isArray(parsed.customFields)) {
       parsed.customFields.forEach((cf, idx) => {
-        const keyLower = cf.key.trim().toLowerCase();
+        const rawKey = typeof cf?.key === 'string' ? cf.key.trim() : String(cf?.key ?? '').trim();
+        const rawVal = typeof cf?.value === 'string' ? cf.value.trim() : cf?.value != null ? String(cf.value).trim() : '';
+        if (!rawKey || !rawVal) return;
+
+        const keyLower = rawKey.toLowerCase();
         if (
           keyLower === 'company name' ||
           keyLower === 'company' ||
@@ -252,14 +256,14 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
           keyLower === 'employer' ||
           keyLower === 'organization'
         ) {
-          if (!extractedCompanyName) extractedCompanyName = cf.value.trim();
+          if (!extractedCompanyName) extractedCompanyName = rawVal;
         } else if (isStandardFieldKey(keyLower)) {
           // Do not add recognized standard fields into custom fields
         } else {
           cleanNewFields.push({
             id: Date.now() + idx,
-            key: cf.key.trim(),
-            value: cf.value.trim(),
+            key: rawKey,
+            value: rawVal,
           });
         }
       });
@@ -272,9 +276,9 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
       description: parsed.description || prev.description,
       category: parsed.department || parsed.industry || parsed.roleCategory || prev.category,
       employmentType: parsed.employmentType || prev.employmentType,
-      minExperience: parsed.minExperience !== undefined ? Number(parsed.minExperience) : prev.minExperience,
-      maxExperience: parsed.maxExperience !== undefined ? Number(parsed.maxExperience) : prev.maxExperience,
-      experience: parsed.minExperience !== undefined ? Number(parsed.minExperience) : prev.experience,
+      minExperience: parsed.minExperience !== undefined && parsed.minExperience !== null ? Number(parsed.minExperience) : prev.minExperience,
+      maxExperience: parsed.maxExperience !== undefined && parsed.maxExperience !== null ? Number(parsed.maxExperience) : prev.maxExperience,
+      experience: parsed.minExperience !== undefined && parsed.minExperience !== null ? Number(parsed.minExperience) : prev.experience,
       skills: formatStringValue(parsed.skills || (parsed.technicalSkills && parsed.softSkills ? `${parsed.technicalSkills}, ${parsed.softSkills}` : prev.skills)),
       // Minimum education level is strictly selected manually by selectors only (do not auto-fill from JD)
       qualifications: prev.qualifications,
