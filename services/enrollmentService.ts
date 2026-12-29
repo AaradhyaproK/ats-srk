@@ -764,3 +764,60 @@ export const generateInterviewCallLetterPdf = (
 
   return doc.output('blob');
 };
+
+export interface CandidateOnboardMessageParams {
+  name?: string;
+  email?: string;
+  phone?: string;
+  enrollmentNumber?: string;
+  signatureLink?: string;
+  loginUrl?: string;
+}
+
+/**
+ * Builds the standard SRK Candidate Onboarding message including
+ * signature link (when pending) and Candidate Portal login credentials.
+ */
+export const buildCandidateOnboardMessage = ({
+  name,
+  email,
+  phone,
+  enrollmentNumber,
+  signatureLink,
+  loginUrl,
+}: CandidateOnboardMessageParams): string => {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://interviewxpert.aaradhya17pathak.workers.dev';
+  const resolvedLoginUrl = loginUrl || `${origin}/candidate`;
+  const cleanPhone = String(phone || '').replace(/\D/g, '');
+  const displayPhone = cleanPhone.length > 10 ? cleanPhone.slice(-10) : cleanPhone;
+
+  const lines: string[] = [
+    `Hello ${name || 'Candidate'},`,
+    '',
+    'Welcome to *SRK Placement & Multiservices*!',
+    `Register / Enrollment No: *${enrollmentNumber || 'Pending'}*`,
+  ];
+
+  if (signatureLink) {
+    lines.push(
+      '',
+      'Step 1 — Complete your Enrollment Consent Signature (required before login):',
+      signatureLink
+    );
+  }
+
+  lines.push(
+    '',
+    signatureLink ? 'Step 2 — Candidate Portal Login Details:' : 'Your Candidate Portal Login Details:',
+    `Login Link: ${resolvedLoginUrl}`,
+    `Login ID (Email or Register No): ${email ? `${email} OR ${enrollmentNumber || ''}` : enrollmentNumber || 'N/A'}`,
+    `Password (Mobile No): ${displayPhone || 'Your registered 10-digit mobile number'}`,
+    '',
+    'Thank you!'
+  );
+
+  return lines.join('\n');
+};

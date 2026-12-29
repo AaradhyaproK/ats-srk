@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { collection, deleteDoc, deleteField, doc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import * as pdfjsLib from 'pdfjs-dist';
 import * as mammoth from 'mammoth';
-import { Award, Ban, Building2, Clock, Edit3, Filter, GraduationCap, MapPin, Plus, Archive, Briefcase, Check, CheckCircle2, CheckSquare, ChevronDown, Copy, ExternalLink, FileText, Mail, MessageSquare, Phone, RotateCcw, Search, Send, SlidersHorizontal, Sparkles, Square, Trash2, UploadCloud, UserCheck, UserX, Wand2, X, XCircle } from 'lucide-react';
+import { Award, Ban, Building2, Clock, Edit3, Filter, GraduationCap, KeyRound, MapPin, Plus, Archive, Briefcase, Check, CheckCircle2, CheckSquare, ChevronDown, Copy, ExternalLink, FileText, Mail, MessageSquare, Phone, RotateCcw, Search, Send, SlidersHorizontal, Sparkles, Square, Trash2, UploadCloud, UserCheck, UserX, Wand2, X, XCircle } from 'lucide-react';
 
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
@@ -28,6 +28,7 @@ import { dedupeCandidatesByIdentity } from '../services/candidateIdentity';
 import { deleteFromCloudinaryByUrls } from '../services/api';
 import { MorphResumeModal } from '../components/MorphResumeModal';
 import { parseCandidateSearchQueryAI, ParsedCandidateSearchFilters } from '../services/geminiService';
+import { buildCandidateOnboardMessage } from '../services/enrollmentService';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
@@ -636,6 +637,8 @@ const ResumeDump: React.FC = () => {
     setSkillsPanelTab('profile');
   }, [skillsPanelCandidate?.id]);
   const [morphResumeCandidate, setMorphResumeCandidate] = useState<ResumeDumpCandidate | null>(null);
+  const [onboardCandidate, setOnboardCandidate] = useState<ResumeDumpCandidate | null>(null);
+  const [copiedOnboardMsg, setCopiedOnboardMsg] = useState(false);
 
   // Strict Mandatory AI Criteria Checkmarks
   const [strictGender, setStrictGender] = useState(false);
@@ -3344,7 +3347,13 @@ const ResumeDump: React.FC = () => {
                               const link = `${window.location.origin}/enrollment-sign/${candidate.signatureToken}`;
                               const rawPhone = String((candidate as any).whatsappNo || candidate.phone || '').replace(/\D/g, '');
                               const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
-                              const msg = `Hello ${candidate.name || 'Candidate'},\n\nYour registration with SRK Training Centre & Job Placement is ready.\nEnrollment Number: ${candidate.enrollmentNumber || ''}\n\nPlease complete your Enrollment Consent Signature using this unique link to activate your ID and log in:\n${link}\n\nThank you!`;
+                              const msg = buildCandidateOnboardMessage({
+                                name: candidate.name,
+                                email: candidate.email,
+                                phone: (candidate as any).whatsappNo || candidate.phone,
+                                enrollmentNumber: candidate.enrollmentNumber,
+                                signatureLink: link,
+                              });
                               window.open(
                                 waPhone
                                   ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(msg)}`
@@ -3580,7 +3589,7 @@ const ResumeDump: React.FC = () => {
                         </div>
 
                         {/* Bottom Row: Directly below Invite & Hire options */}
-                        <div className="flex items-center justify-start w-full">
+                        <div className="flex items-center justify-start gap-1.5 w-full">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -3592,6 +3601,19 @@ const ResumeDump: React.FC = () => {
                           >
                             <Wand2 size={11} className="text-purple-500 shrink-0" strokeWidth={2.2} />
                             <span>Masked Resume</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCopiedOnboardMsg(false);
+                              setOnboardCandidate(candidate);
+                            }}
+                            className="inline-flex h-6 items-center justify-center gap-1 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 px-2.5 text-[10px] font-bold transition-all shadow-xs cursor-pointer active:scale-95"
+                            title="Get candidate login ID, password & onboarding message to share"
+                          >
+                            <KeyRound size={11} className="text-emerald-600 shrink-0" strokeWidth={2.2} />
+                            <span>Onboard</span>
                           </button>
                         </div>
                       </div>
@@ -5209,6 +5231,120 @@ const ResumeDump: React.FC = () => {
           </div>,
           document.body
         )}
+
+      {/* Candidate Onboard Credentials & Share Modal */}
+      {onboardCandidate && createPortal(
+        (() => {
+          const signLink =
+            onboardCandidate.enrollmentStatus === 'pending_signature' && onboardCandidate.signatureToken
+              ? `${window.location.origin}/enrollment-sign/${onboardCandidate.signatureToken}`
+              : undefined;
+          const candPhone = (onboardCandidate as any).whatsappNo || onboardCandidate.phone || '';
+          const cleanDigits = String(candPhone).replace(/\D/g, '');
+          const displayPass = cleanDigits.length > 10 ? cleanDigits.slice(-10) : cleanDigits;
+          const onboardMsg = buildCandidateOnboardMessage({
+            name: onboardCandidate.name,
+            email: onboardCandidate.email,
+            phone: candPhone,
+            enrollmentNumber: onboardCandidate.enrollmentNumber,
+            signatureLink: signLink,
+          });
+          const waPhone = cleanDigits.length === 10 ? `91${cleanDigits}` : cleanDigits;
+          const loginUrl = `${window.location.origin}/candidate`;
+
+          return (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+              onClick={() => setOnboardCandidate(null)}
+            >
+              <div
+                className="w-full max-w-lg rounded-2xl border border-[#E4E7DC] bg-white p-6 shadow-2xl space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-700 flex items-center justify-center">
+                      <KeyRound size={18} />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-bold text-[#111215]">
+                        Onboard — {onboardCandidate.name}
+                      </h3>
+                      <p className="text-xs text-[#575A51]">
+                        Share login ID, password &amp; portal link with candidate
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOnboardCandidate(null)}
+                    className="p-1.5 rounded-full text-[#73766C] hover:bg-[#F8F9F5] hover:text-[#111215] cursor-pointer"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase text-[#73766C]">Register / Enrollment No</div>
+                    <div className="font-mono font-bold text-[#111215] mt-0.5">{onboardCandidate.enrollmentNumber || 'N/A'}</div>
+                  </div>
+                  <div className="rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase text-[#73766C]">Email ID</div>
+                    <div className="font-medium text-[#111215] truncate mt-0.5">{onboardCandidate.email || 'Not provided'}</div>
+                  </div>
+                  <div className="rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase text-[#73766C]">Password (Mobile No)</div>
+                    <div className="font-mono font-bold text-[#111215] mt-0.5">{displayPass || 'N/A'}</div>
+                  </div>
+                  <div className="rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 py-2">
+                    <div className="text-[10px] font-bold uppercase text-[#73766C]">Candidate Login Link</div>
+                    <div className="font-mono text-[11px] text-emerald-700 truncate mt-0.5">{loginUrl}</div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#73766C] mb-1.5">
+                    Ready-to-Share Onboard Message
+                  </div>
+                  <pre className="whitespace-pre-wrap rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] p-3 text-xs font-sans text-[#111215] max-h-48 overflow-y-auto">
+                    {onboardMsg}
+                  </pre>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(onboardMsg);
+                      setCopiedOnboardMsg(true);
+                      setTimeout(() => setCopiedOnboardMsg(false), 2000);
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#111215] text-white px-4 py-2.5 text-xs font-bold hover:bg-[#202227] cursor-pointer"
+                  >
+                    {copiedOnboardMsg ? <Check size={14} className="text-[#D4F82C]" /> : <Copy size={14} />}
+                    <span>{copiedOnboardMsg ? 'Copied!' : 'Copy Onboard Message'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = waPhone
+                        ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(onboardMsg)}`
+                        : `https://wa.me/?text=${encodeURIComponent(onboardMsg)}`;
+                      window.open(url, '_blank');
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-xs font-bold cursor-pointer"
+                  >
+                    <MessageSquare size={14} />
+                    <span>Send via WhatsApp</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })(),
+        document.body
+      )}
 
       {/* Morph Resume (Redacted Blind Copy) Preview & Download Modal */}
       <MorphResumeModal

@@ -48,7 +48,8 @@ import { uploadToCloudinary } from '../services/api';
 import {
   generateUniqueEnrollmentNumber,
   generateSignatureToken,
-  getEnrollmentSignatureLink
+  getEnrollmentSignatureLink,
+  buildCandidateOnboardMessage
 } from '../services/enrollmentService';
 import { LocationCityInput } from '../components/LocationCityInput';
 import { EducationInput } from '../components/EducationInput';
@@ -852,7 +853,13 @@ export const AddCandidate: React.FC = () => {
                     onClick={() => {
                       const rawPhone = String(lastSavedCandidate.phone || '').replace(/\D/g, '');
                       const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
-                      const msg = `Hello ${lastSavedCandidate.name || 'Candidate'},\n\nYour registration with SRK Training Centre & Job Placement is ready.\nEnrollment Number: ${lastSavedCandidate.enrollmentNumber || ''}\n\nPlease complete your Enrollment Consent Signature using this unique link to activate your ID and log in:\n${lastSavedCandidate.signatureLink}\n\nThank you!`;
+                      const msg = buildCandidateOnboardMessage({
+                        name: lastSavedCandidate.name,
+                        email: lastSavedCandidate.email,
+                        phone: lastSavedCandidate.phone,
+                        enrollmentNumber: lastSavedCandidate.enrollmentNumber,
+                        signatureLink: lastSavedCandidate.signatureLink,
+                      });
                       const url = waPhone
                         ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(msg)}`
                         : `https://wa.me/?text=${encodeURIComponent(msg)}`;
@@ -861,19 +868,26 @@ export const AddCandidate: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Send via WhatsApp Web</span>
+                    <span>Send Onboard (WhatsApp)</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      navigator.clipboard.writeText(lastSavedCandidate.signatureLink || '');
+                      const msg = buildCandidateOnboardMessage({
+                        name: lastSavedCandidate.name,
+                        email: lastSavedCandidate.email,
+                        phone: lastSavedCandidate.phone,
+                        enrollmentNumber: lastSavedCandidate.enrollmentNumber,
+                        signatureLink: lastSavedCandidate.signatureLink,
+                      });
+                      navigator.clipboard.writeText(msg);
                       setCopiedSignatureLink(true);
                       setTimeout(() => setCopiedSignatureLink(false), 2000);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#111215] text-white px-3 py-1.5 text-xs font-bold hover:bg-[#202227] transition-colors cursor-pointer"
                   >
                     {copiedSignatureLink ? <Check className="w-3.5 h-3.5 text-[#D4F82C]" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedSignatureLink ? 'Copied!' : 'Copy Signature Link'}</span>
+                    <span>{copiedSignatureLink ? 'Copied!' : 'Copy Onboard Msg'}</span>
                   </button>
                   <a
                     href={lastSavedCandidate.signatureLink}

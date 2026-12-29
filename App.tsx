@@ -33,6 +33,7 @@ import InterviewResponses from './pages/InterviewResponses';
 import InterviewOverview from './pages/InterviewOverview';
 import InterviewCandidates from './pages/InterviewCandidates';
 import ResumeDump, { ResumeDumpSkeleton } from './pages/ResumeDump';
+import CandidateDocuments from './pages/CandidateDocuments';
 import AddCandidate from './pages/AddCandidate';
 import {
   InterviewCandidatesSkeleton,
@@ -456,6 +457,7 @@ const App: React.FC = () => {
               <Route path="recruiter/job/:jobId/edit" element={<ProtectedRoute role="recruiter"><EditJob /></ProtectedRoute>} />
               <Route path="recruiter/invites" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><InvitedCandidates /></ProtectedRoute>} />
               <Route path="recruiter/resume-dump" element={<ProtectedRoute role="recruiter" loadingFallback={<ResumeDumpSkeleton />}><ResumeDump /></ProtectedRoute>} />
+              <Route path="recruiter/candidate-documents" element={<ProtectedRoute role="recruiter" loadingFallback={<ResumeDumpSkeleton />}><CandidateDocuments /></ProtectedRoute>} />
               <Route path="recruiter/interview/:interviewId" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
               <Route path="recruiter/interview/:interviewId/overview" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
               <Route path="recruiter/interview/:interviewId/responses" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewResponsesSkeleton />}><HotLeads /></ProtectedRoute>} />

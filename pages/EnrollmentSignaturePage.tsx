@@ -20,6 +20,10 @@ import {
   PenTool,
   AlertCircle,
   ArrowRight,
+  Copy,
+  Check,
+  KeyRound,
+  X,
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import { uploadToCloudinary } from '../services/api';
@@ -40,6 +44,8 @@ export const EnrollmentSignaturePage: React.FC = () => {
   const [hasDrawn, setHasDrawn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitStep, setSubmitStep] = useState('');
+  const [showOnboardPopup, setShowOnboardPopup] = useState(false);
+  const [copiedLoginInfo, setCopiedLoginInfo] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -232,6 +238,7 @@ export const EnrollmentSignaturePage: React.FC = () => {
       await setDoc(doc(db, 'resumeDump', candidate.id), updatePayload, { merge: true }).catch(() => null);
 
       setCandidate((prev) => (prev ? { ...prev, ...updatePayload } : prev));
+      setShowOnboardPopup(true);
     } catch (err: any) {
       console.error('Enrollment signature error:', err);
       setError(err?.message || 'Failed to save signature and consent PDF. Please try again.');
@@ -267,6 +274,19 @@ export const EnrollmentSignaturePage: React.FC = () => {
   if (!candidate) return null;
 
   const isSigned = Boolean(candidate.isEnrollmentSigned && candidate.enrollmentConsentPdfUrl);
+  const candidateLoginUrl = `${window.location.origin}/candidate`;
+  const candidateEmail = String(formFields.email || candidate.email || '').trim();
+  const candidateEnrollNo = String(candidate.enrollmentNumber || '').trim();
+  const rawMobile = String(formFields.whatsappNo || formFields.phone || candidate.whatsappNo || candidate.phone || '').replace(/\D/g, '');
+  const candidatePasswordMobile = rawMobile.length > 10 ? rawMobile.slice(-10) : rawMobile;
+  const loginInfoText = [
+    `SRK Candidate Portal Login Details`,
+    `Login Link: ${candidateLoginUrl}`,
+    `Register / Enrollment No: ${candidateEnrollNo || 'N/A'}`,
+    `Email: ${candidateEmail || 'N/A'}`,
+    `Password (Mobile No): ${candidatePasswordMobile || 'Your registered mobile number'}`,
+  ].join('\n');
+
   const today = new Date();
   const todayStr = `${String(today.getDate()).padStart(2, '0')} / ${String(today.getMonth() + 1).padStart(
     2,
@@ -289,12 +309,54 @@ export const EnrollmentSignaturePage: React.FC = () => {
                 <p className="text-xs text-[#575A51] mt-1">
                   Your Enrollment Number{' '}
                   <strong className="font-mono text-[#111215]">{candidate.enrollmentNumber}</strong> is now active. You
-                  can log in to the Candidate Portal using this Enrollment Number (or your email) and your mobile number.
+                  can log in to the Candidate Portal using your Email or Register Number and your Mobile Number as password.
                 </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            {/* Login Credentials Box */}
+            <div className="rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5] p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#111215]">
+                  <KeyRound className="w-3.5 h-3.5 text-[#5B7A00]" />
+                  Candidate Login Credentials
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(loginInfoText);
+                    setCopiedLoginInfo(true);
+                    setTimeout(() => setCopiedLoginInfo(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E4E7DC] bg-white px-2.5 py-1 text-[11px] font-bold text-[#111215] hover:bg-[#E4E7DC]/50 cursor-pointer"
+                >
+                  {copiedLoginInfo ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  <span>{copiedLoginInfo ? 'Copied!' : 'Copy Details'}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div className="rounded-xl bg-white border border-[#E4E7DC] px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-[#73766C]">Register / Enrollment No</div>
+                  <div className="font-mono font-bold text-[#111215] mt-0.5">{candidateEnrollNo || 'N/A'}</div>
+                </div>
+                <div className="rounded-xl bg-white border border-[#E4E7DC] px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-[#73766C]">Email ID</div>
+                  <div className="font-medium text-[#111215] truncate mt-0.5">{candidateEmail || 'Not provided'}</div>
+                </div>
+                <div className="rounded-xl bg-white border border-[#E4E7DC] px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-[#73766C]">Password (Mobile No)</div>
+                  <div className="font-mono font-bold text-[#111215] mt-0.5">{candidatePasswordMobile || 'Registered Mobile'}</div>
+                </div>
+                <div className="rounded-xl bg-white border border-[#E4E7DC] px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-[#73766C]">Login Link</div>
+                  <Link to="/candidate" className="font-semibold text-emerald-700 hover:underline truncate block mt-0.5">
+                    {candidateLoginUrl}
+                  </Link>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 to="/candidate"
                 className="inline-flex items-center gap-2 rounded-full bg-[#111215] text-white px-5 py-2.5 text-xs font-bold hover:bg-[#202227] transition-colors"
@@ -315,6 +377,75 @@ export const EnrollmentSignaturePage: React.FC = () => {
                 </a>
               )}
             </div>
+
+            {/* Post-Sign Onboard Popup Modal */}
+            {showOnboardPopup && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+                <div className="w-full max-w-md rounded-3xl border border-[#E4E7DC] bg-white p-6 shadow-2xl space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
+                        <CheckCircle2 className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-black text-[#111215]">Enrollment Signed &amp; Active!</h3>
+                        <p className="text-[11px] text-[#575A51]">Save your Candidate Portal login credentials below</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowOnboardPopup(false)}
+                      className="p-1.5 rounded-full text-[#73766C] hover:bg-[#F8F9F5] hover:text-[#111215] cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5] p-4 space-y-2.5 text-xs">
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-[#73766C]">Register / Enrollment Number</span>
+                      <div className="font-mono font-black text-sm text-[#111215]">{candidateEnrollNo || 'N/A'}</div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-[#73766C]">Email ID</span>
+                      <div className="font-semibold text-[#111215]">{candidateEmail || 'Not provided'}</div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-[#73766C]">Password (Mobile Number)</span>
+                      <div className="font-mono font-bold text-[#111215]">{candidatePasswordMobile || 'Registered Mobile'}</div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-bold uppercase text-[#73766C]">Candidate Login Link</span>
+                      <Link to="/candidate" className="block font-semibold text-emerald-700 hover:underline break-all">
+                        {candidateLoginUrl}
+                      </Link>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(loginInfoText);
+                        setCopiedLoginInfo(true);
+                        setTimeout(() => setCopiedLoginInfo(false), 2000);
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-4 py-2.5 text-xs font-bold text-[#111215] hover:bg-[#F8F9F5] cursor-pointer"
+                    >
+                      {copiedLoginInfo ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedLoginInfo ? 'Copied!' : 'Copy Details'}</span>
+                    </button>
+                    <Link
+                      to="/candidate"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#111215] text-white px-4 py-2.5 text-xs font-bold hover:bg-[#202227]"
+                    >
+                      <span>Login Now</span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#D4F82C]" />
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-2xl border-2 border-[#111215] bg-white p-5 sm:p-8 shadow-sm space-y-5">

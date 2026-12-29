@@ -13,6 +13,7 @@ import {
   Kanban,
   FileCheck,
   PhoneCall,
+  Receipt,
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useFreeTrial } from '../../hooks/useFreeTrial';
@@ -87,6 +88,13 @@ const recruiterNavGroups: NavGroupData[] = [
         icon: Archive,
         href: '/recruiter/resume-dump',
         match: (path) => path === '/recruiter/resume-dump',
+      },
+      {
+        id: 'candidate-documents',
+        title: 'Receipts & Consent',
+        icon: Receipt,
+        href: '/recruiter/candidate-documents',
+        match: (path) => path === '/recruiter/candidate-documents',
       },
     ],
   },
