@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { collection, onSnapshot, getDocs, collectionGroup, query } from 'firebase/firestore';
+import { collection, getDocs, collectionGroup, query, limit, orderBy } from 'firebase/firestore';
+import { getAdminCounters } from '../services/adminCounterService';
 import { db } from '../services/firebase';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, LayoutDashboard, Video, Users, Calendar, Clock, Printer, X, Settings, Plus, Mail, Phone, FileText, Image as ImageIcon, Building, Hash, Globe, Tag } from 'lucide-react';
@@ -231,35 +232,65 @@ const AdminStats: React.FC = () => {
       setLoading(false);
     };
 
-    const unsubInterviews = onSnapshot(collection(db, 'interviews'), (snapshot) => {
+    const loadStats = async () => {
+      const CACHE_KEY = 'srk_admin_stats_cache_v1';
+      const CACHE_TTL = 5 * 60 * 1000;
+      let interviewsSnapDocs: Array<{ id: string; data: any }> = [];
+      let attemptsDocs: Array<{ id: string; data: any }> = [];
+      let topRespDocs: Array<{ id: string; data: any }> = [];
+
+      try {
+        const cachedRaw = sessionStorage.getItem(CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached?.ts && Date.now() - cached.ts < CACHE_TTL && cached.payload) {
+            interviewsSnapDocs = cached.payload.interviews || [];
+            attemptsDocs = cached.payload.attempts || [];
+            topRespDocs = cached.payload.topResp || [];
+          }
+        }
+      } catch {}
+
+      if (interviewsSnapDocs.length === 0) {
+        const [, iSnap, aSnap, rSnap] = await Promise.all([
+          getAdminCounters(false).catch(() => null),
+          getDocs(query(collection(db, 'interviews'), orderBy('createdAt', 'desc'), limit(120))).catch(() => null),
+          getDocs(query(collectionGroup(db, 'attempts'), limit(150))).catch(() => null),
+          getDocs(query(collection(db, 'candidateResponses'), limit(150))).catch(() => null),
+        ]);
+        interviewsSnapDocs = iSnap ? iSnap.docs.map(d => ({ id: d.id, data: d.data() })) : [];
+        attemptsDocs = aSnap ? aSnap.docs.map(d => ({ id: d.id, data: d.data() })) : [];
+        topRespDocs = rSnap ? rSnap.docs.map(d => ({ id: d.id, data: d.data() })) : [];
+
+        try {
+          sessionStorage.setItem(
+            CACHE_KEY,
+            JSON.stringify({
+              ts: Date.now(),
+              payload: {
+                interviews: interviewsSnapDocs,
+                attempts: attemptsDocs,
+                topResp: topRespDocs,
+              },
+            })
+          );
+        } catch {}
+      }
+
+      if (!isMounted) return;
       activeInterviewsMap.clear();
-      snapshot.docs.forEach(doc => {
-        activeInterviewsMap.set(doc.id, { id: doc.id, ...doc.data() });
-      });
-      recompute();
-    }, (err) => console.error("Error fetching interviews snapshot:", err));
-
-    const unsubAttempts = onSnapshot(query(collectionGroup(db, 'attempts')), (snapshot) => {
+      interviewsSnapDocs.forEach(d => activeInterviewsMap.set(d.id, { id: d.id, ...d.data }));
       attemptsDocsMap.clear();
-      snapshot.docs.forEach(doc => {
-        attemptsDocsMap.set(doc.id, doc.data());
-      });
-      recompute();
-    }, (err) => console.error("Error fetching attempts collectionGroup snapshot:", err));
-
-    const unsubTopResponses = onSnapshot(collection(db, 'candidateResponses'), (snapshot) => {
+      attemptsDocs.forEach(d => attemptsDocsMap.set(d.id, d.data));
       topLevelResponsesMap.clear();
-      snapshot.docs.forEach(doc => {
-        topLevelResponsesMap.set(doc.id, doc.data());
-      });
+      topRespDocs.forEach(d => topLevelResponsesMap.set(d.id, d.data));
       recompute();
-    }, (err) => console.error("Error fetching candidateResponses snapshot:", err));
+    };
+
+    loadStats();
 
     return () => {
       isMounted = false;
-      unsubInterviews();
-      unsubAttempts();
-      unsubTopResponses();
     };
   }, [selectedMonth]);
 

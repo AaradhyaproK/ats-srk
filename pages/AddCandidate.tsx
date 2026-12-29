@@ -224,7 +224,6 @@ export const AddCandidate: React.FC = () => {
         profile.additionalText = additionalNotes.trim();
       }
 
-      const initialEdu = profile.highestEducation || (Array.isArray(profile.education) && profile.education[0]?.degree) || '';
       const normalizedPhone = normalizeTenDigitMobile(profile.phone);
       const generatedEnrollNo = await generateUniqueEnrollmentNumber().catch(() => '');
 
@@ -241,7 +240,7 @@ export const AddCandidate: React.FC = () => {
         totalExperienceYears: '' as any, // Entered manually by recruiter
         location: '', // Selected manually by recruiter
         city: '', // Selected manually by recruiter
-        highestEducation: initialEdu
+        highestEducation: '' // Selected manually by recruiter
       });
       setRawResumeText(resumeText);
       setIsProcessing(false);
@@ -270,11 +269,6 @@ export const AddCandidate: React.FC = () => {
             if (!prev) return prev;
             const currentSkills = new Set((prev.skills || []).map((s) => s.toLowerCase()));
             const addedSkills = (enriched.skills || []).filter((s) => !currentSkills.has(s.toLowerCase()));
-            const newEdu =
-              prev.highestEducation ||
-              enriched.highestEducation ||
-              (Array.isArray(enriched.education) && enriched.education[0]?.degree) ||
-              '';
 
             return {
               ...prev,
@@ -282,7 +276,7 @@ export const AddCandidate: React.FC = () => {
               email: prev.email || enriched.email,
               phone: prev.phone || enriched.phone,
               currentTitle: prev.currentTitle || enriched.currentTitle,
-              highestEducation: newEdu,
+              highestEducation: prev.highestEducation || '',
               summary: prev.summary || enriched.summary,
               skills: addedSkills.length > 0 ? [...(prev.skills || []), ...addedSkills] : prev.skills,
               experience: (prev.experience && prev.experience.length > 0) ? prev.experience : enriched.experience,
@@ -382,6 +376,7 @@ export const AddCandidate: React.FC = () => {
         requireEnrollmentSignature: true
       });
 
+      try { sessionStorage.removeItem('srk_candidates_pool_cache_v1'); } catch {}
       setLastSavedCandidate({
         name: parsedCandidate.name || 'Candidate',
         email: parsedCandidate.email || '',
@@ -548,6 +543,7 @@ export const AddCandidate: React.FC = () => {
         requireEnrollmentSignature: true
       });
 
+      try { sessionStorage.removeItem('srk_candidates_pool_cache_v1'); } catch {}
       setLastSavedCandidate({
         name: manualForm.name,
         email: manualForm.email,
@@ -1194,28 +1190,29 @@ export const AddCandidate: React.FC = () => {
                         />
                       </div>
 
-                      {/* Highest Education Degree (EducationInput) */}
+                      {/* Highest Education Degree (EducationInput - manual input) */}
                       <div>
-                        <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                          Highest Education (Matches Job Degree)
-                        </label>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C]">
+                            Highest Education (Matches Job Degree)
+                          </label>
+                          <span className="text-[10px] text-[#C85A00] font-semibold">manual input</span>
+                        </div>
                         <EducationInput
-                          value={
-                            parsedCandidate.highestEducation ||
-                            (Array.isArray(parsedCandidate.education) && parsedCandidate.education[0]?.degree) ||
-                            ''
-                          }
+                          value={parsedCandidate.highestEducation || ''}
                           onChange={(val) =>
                             setParsedCandidate({
                               ...parsedCandidate,
                               highestEducation: val,
-                              education: [
-                                {
-                                  degree: val,
-                                  institution: parsedCandidate.education?.[0]?.institution || '',
-                                  year: parsedCandidate.education?.[0]?.year || ''
-                                }
-                              ]
+                              education: val
+                                ? [
+                                    {
+                                      degree: val,
+                                      institution: parsedCandidate.education?.[0]?.institution || '',
+                                      year: parsedCandidate.education?.[0]?.year || ''
+                                    }
+                                  ]
+                                : []
                             })
                           }
                           className="w-full"
@@ -1257,8 +1254,8 @@ export const AddCandidate: React.FC = () => {
                         />
                       </div>
 
-                      {/* SRK Enrollment Form Extra Fields (Resume Upload) */}
-                      <div className="p-3.5 rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5]/60 space-y-3 overflow-hidden">
+                      {/* SRK Enrollment Form Extra Fields (Resume Upload - flattened inline) */}
+                      <div className="pt-3 border-t border-[#E4E7DC] space-y-3 overflow-hidden">
                         <p className="text-[10px] uppercase font-bold tracking-wider text-[#575A51]">
                           SRK Enrollment Form Details
                         </p>

@@ -4,6 +4,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { db } from './firebase';
 import { uploadToCloudinary } from './api';
 import { generateUniqueEnrollmentNumber, generateSignatureToken } from './enrollmentService';
+import { incrementAdminCounter } from './adminCounterService';
 import { isEducationMatching } from '../utils/educationMatcher';
 import { detectDomainFromText, resolveCandidateSectorsAndDepartments } from '../data/jobDomains';
 
@@ -1399,6 +1400,9 @@ export const saveResumeDumpCandidate = async ({
 
   await setDoc(candidateRef, payload, { merge: true });
   await setDoc(dumpRef, payload, { merge: true }).catch(() => null);
+  if (!existingCreatedAt) {
+    incrementAdminCounter('totalCandidates', 1);
+  }
 
   if (duplicateIds.length > 0) {
     await Promise.all(duplicateIds.map(async (duplicateId) => {

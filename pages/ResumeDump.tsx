@@ -4,7 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { collection, deleteDoc, deleteField, doc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import * as pdfjsLib from 'pdfjs-dist';
 import * as mammoth from 'mammoth';
-import { Award, Ban, Building2, Clock, Edit3, Filter, GraduationCap, KeyRound, MapPin, Plus, Archive, Briefcase, Check, CheckCircle2, CheckSquare, ChevronDown, Copy, ExternalLink, FileText, Mail, MessageSquare, Phone, RotateCcw, Search, Send, SlidersHorizontal, Sparkles, Square, Trash2, UploadCloud, UserCheck, UserX, Wand2, X, XCircle } from 'lucide-react';
+import { Award, Ban, Building2, Clock, Edit3, Filter, GraduationCap, KeyRound, MapPin, Plus, Archive, Briefcase, Check, CheckCircle2, CheckSquare, ChevronDown, Copy, ExternalLink, FileText, Mail, MessageSquare, Phone, RefreshCw, RotateCcw, Search, Send, SlidersHorizontal, Sparkles, Square, Trash2, UploadCloud, UserCheck, UserX, Wand2, X, XCircle } from 'lucide-react';
 
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
@@ -816,252 +816,246 @@ const ResumeDump: React.FC = () => {
   }, [searchTerm, statusFilter, skillFilter, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, sourceFilter, dateFilter, selectedJobId]);
 
 
-  // Fetch all active platform jobs / interviews from Firestore
+const RESUME_DUMP_JOBS_CACHE_KEY = 'srk_resume_dump_jobs_cache_v1';
+const CANDIDATES_POOL_CACHE_KEY = 'srk_candidates_pool_cache_v1';
+const CACHE_TTL_MS = 5 * 60 * 1000;
+
+const parseExpMinMax = (data: any) => {
+  let min = 0;
+  let max = 0;
+  if (data.minExperience !== undefined && data.minExperience !== null && !isNaN(Number(data.minExperience))) {
+    min = Math.max(0, Number(data.minExperience));
+  }
+  if (data.maxExperience !== undefined && data.maxExperience !== null && !isNaN(Number(data.maxExperience))) {
+    max = Math.max(0, Number(data.maxExperience));
+  }
+  const rawStr = String(data.experience || data.minExperience || '').trim();
+  if (min === 0 && rawStr) {
+    const rangeMatch = rawStr.match(/(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)/i);
+    if (rangeMatch) {
+      min = parseFloat(rangeMatch[1]) || 0;
+      max = parseFloat(rangeMatch[2]) || 0;
+    } else {
+      const singleMatch = rawStr.match(/(\d+(?:\.\d+)?)/);
+      if (singleMatch && !/fresher|0\s*yr/i.test(rawStr)) {
+        min = parseFloat(singleMatch[1]) || 0;
+      }
+    }
+  }
+  return { minExperience: min, maxExperience: max, experience: rawStr || (min > 0 ? (max > min ? `${min} - ${max} Yrs` : `${min}+ Yrs`) : 'Fresher / Any Experience') };
+};
+
+const mapJobDocForDump = (docSnap: any) => {
+  const data = docSnap.data();
+  const jobNo = data.jobNo ? String(data.jobNo).trim() : '';
+  const accessCode = jobNo || data.accessCode || docSnap.id.slice(0, 6).toUpperCase();
+  const parsedExp = parseExpMinMax(data);
+  return {
+    id: docSnap.id,
+    jobNo,
+    title: data.title || 'Untitled Job Role',
+    company: data.company || data.companyName || 'Company',
+    companyName: data.companyName || data.company || 'Company',
+    description: data.description || data.jobDescription || '',
+    industrySector: data.industrySector || data.sector || data.industryName || data.industry || '',
+    sector: data.sector || data.industrySector || data.industryName || '',
+    department: data.department || data.roleCategory || data.category || 'General',
+    departments: data.departments || [data.department || data.roleCategory || data.category || 'General'],
+    location: data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || 'Nashik, Maharashtra'),
+    city: data.city || data.location || 'Nashik',
+    genderRequirement: data.genderRequirement || data.gender || data.genderPreference || 'Any',
+    gender: data.gender || data.genderRequirement || 'Any',
+    employmentType: data.employmentType || data.jobType || 'Full-Time',
+    salary: data.salary || data.salaryRange || (data.minSalary && data.maxSalary ? `₹${data.minSalary} - ₹${data.maxSalary} / month` : 'Competitive CTC'),
+    minSalary: data.minSalary,
+    maxSalary: data.maxSalary,
+    minExperience: parsedExp.minExperience,
+    maxExperience: parsedExp.maxExperience,
+    experience: parsedExp.experience,
+    qualification: data.qualification || data.education || data.qualifications || 'Diploma / Graduate',
+    education: data.education || data.qualification || data.qualifications || 'Diploma / Graduate',
+    skills: Array.isArray(data.skills) ? data.skills : (data.skills ? String(data.skills).split(',').map((s: string) => s.trim()) : []),
+    accessCode,
+    status: data.status || 'Active',
+    deadline: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDeadline || data.endDate || data.interviewDates || '',
+    deadlineDate: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDeadline || data.endDate || data.interviewDates || '',
+    isMock: Boolean(data.isMock),
+  };
+};
+
+const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
+  const data = snapshotDoc.data();
+  const prof = (data.profile && typeof data.profile === 'object') ? data.profile : {};
+
+  const name = data.name || prof.name || '';
+  const email = data.email || prof.email || '';
+  const phone = data.phone || prof.phone || '';
+  const location = data.location || data.city || prof.location || prof.city || '';
+  const gender = data.gender || prof.gender || '';
+  const totalExperienceYears = data.totalExperienceYears !== undefined && data.totalExperienceYears !== null
+    ? data.totalExperienceYears
+    : (prof.totalExperienceYears !== undefined && prof.totalExperienceYears !== null
+      ? prof.totalExperienceYears
+      : (data.experienceYears ?? prof.experienceYears ?? 0));
+  const skills = Array.isArray(data.skills) && data.skills.length > 0
+    ? data.skills
+    : (Array.isArray(prof.skills) ? prof.skills : []);
+  const education = Array.isArray(data.education) && data.education.length > 0
+    ? data.education
+    : (Array.isArray(prof.education) ? prof.education : (data.education ? [{ degree: String(data.education) }] : (prof.education ? [{ degree: String(prof.education) }] : [])));
+  const domains = Array.isArray(data.domains) && data.domains.length > 0
+    ? data.domains
+    : (Array.isArray(prof.domains) ? prof.domains : (data.domain ? [data.domain] : (prof.domain ? [prof.domain] : [])));
+  const sectors = Array.isArray(data.sectors) && data.sectors.length > 0
+    ? data.sectors
+    : (Array.isArray(prof.sectors) ? prof.sectors : (data.sector ? [data.sector] : (prof.sector ? [prof.sector] : [])));
+  const departments = Array.isArray(data.departments) && data.departments.length > 0
+    ? data.departments
+    : (Array.isArray(prof.departments) ? prof.departments : (data.department ? [data.department] : (prof.department ? [prof.department] : [])));
+
+  const parsedEmpTypes = normalizeEmploymentTypes({ ...prof, ...data });
+
+  return {
+    ...prof,
+    ...data,
+    id: snapshotDoc.id,
+    name,
+    email,
+    phone,
+    location,
+    city: location,
+    gender,
+    totalExperienceYears,
+    experienceYears: totalExperienceYears,
+    employmentTypes: parsedEmpTypes,
+    employmentType: parsedEmpTypes.join(', ') || data.employmentType || prof.employmentType || '',
+    skills,
+    education,
+    domains,
+    domain: data.domain || prof.domain || domains.join(', '),
+    sectors,
+    sector: data.sector || prof.sector || sectors[0] || '',
+    departments,
+    department: data.department || prof.department || departments[0] || '',
+    resumeUrl: data.resumeUrl || prof.resumeUrl || '',
+    resumeFileName: data.resumeFileName || prof.resumeFileName || data.fileName || 'resume',
+    resumeText: data.resumeText || prof.resumeText || '',
+    summary: data.summary || prof.summary || '',
+    currentTitle: data.currentTitle || prof.currentTitle || data.sourceJobTitle || '',
+  } as ResumeDumpCandidate;
+};
+
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setJobs([]);
+      return;
+    }
 
-    let activeInterviewsList: any[] = [];
-    let activeJobsList: any[] = [];
-
-    const parseExpMinMax = (data: any) => {
-      let min = 0;
-      let max = 0;
-      if (data.minExperience !== undefined && data.minExperience !== null && !isNaN(Number(data.minExperience))) {
-        min = Math.max(0, Number(data.minExperience));
-      }
-      if (data.maxExperience !== undefined && data.maxExperience !== null && !isNaN(Number(data.maxExperience))) {
-        max = Math.max(0, Number(data.maxExperience));
-      }
-      const rawStr = String(data.experience || data.minExperience || '').trim();
-      if (min === 0 && rawStr) {
-        const rangeMatch = rawStr.match(/(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)/i);
-        if (rangeMatch) {
-          min = parseFloat(rangeMatch[1]) || 0;
-          max = parseFloat(rangeMatch[2]) || 0;
-        } else {
-          const singleMatch = rawStr.match(/(\d+(?:\.\d+)?)/);
-          if (singleMatch && !/fresher|0\s*yr/i.test(rawStr)) {
-            min = parseFloat(singleMatch[1]) || 0;
+    let active = true;
+    const loadJobs = async () => {
+      try {
+        const cachedRaw = sessionStorage.getItem(RESUME_DUMP_JOBS_CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached?.ts && Date.now() - cached.ts < CACHE_TTL_MS && Array.isArray(cached.items)) {
+            if (active) setJobs(cached.items);
+            return;
           }
         }
+      } catch {
+        // ignore cache errors
       }
-      return { minExperience: min, maxExperience: max, experience: rawStr || (min > 0 ? (max > min ? `${min} - ${max} Yrs` : `${min}+ Yrs`) : 'Fresher / Any Experience') };
-    };
 
-    const mergeJobs = () => {
-      const allRaw = [...activeInterviewsList, ...activeJobsList];
-      const seenIds = new Set<string>();
-      const combined: any[] = [];
-
-      for (const item of allRaw) {
-        if (!item || !item.id || seenIds.has(item.id)) continue;
-        seenIds.add(item.id);
-
-        const statusLower = String(item.status || '').trim().toLowerCase();
-        if (['inactive', 'expired', 'closed', 'disabled', 'deactivated', 'draft'].includes(statusLower)) {
-          continue;
+      try {
+        const [interviewsSnap, jobsSnap] = await Promise.all([
+          getDocs(query(collection(db, 'interviews'), limit(60))),
+          getDocs(query(collection(db, 'jobs'), limit(60))),
+        ]);
+        const allRaw = [
+          ...interviewsSnap.docs.map(mapJobDocForDump),
+          ...jobsSnap.docs.map(mapJobDocForDump),
+        ];
+        const seenIds = new Set<string>();
+        const combined: any[] = [];
+        for (const item of allRaw) {
+          if (!item || !item.id || seenIds.has(item.id)) continue;
+          seenIds.add(item.id);
+          const statusLower = String(item.status || '').trim().toLowerCase();
+          if (['inactive', 'expired', 'closed', 'disabled', 'deactivated', 'draft'].includes(statusLower)) continue;
+          if (item.isMock) continue;
+          combined.push(item);
         }
-        if (item.isMock) continue;
-
-        combined.push(item);
-      }
-
-      setJobs(combined);
-    };
-
-    const qInterviews = query(collection(db, 'interviews'), limit(80));
-    const unsubInterviews = onSnapshot(
-      qInterviews,
-      (snapshot) => {
-        activeInterviewsList = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data();
-          const jobNo = data.jobNo ? String(data.jobNo).trim() : '';
-          const accessCode = jobNo || data.accessCode || docSnap.id.slice(0, 6).toUpperCase();
-          const parsedExp = parseExpMinMax(data);
-          return {
-            id: docSnap.id,
-            jobNo,
-            title: data.title || 'Untitled Job Role',
-            company: data.company || data.companyName || 'Company',
-            companyName: data.companyName || data.company || 'Company',
-            description: data.description || data.jobDescription || '',
-            industrySector: data.industrySector || data.sector || data.industryName || data.industry || '',
-            sector: data.sector || data.industrySector || data.industryName || '',
-            department: data.department || data.roleCategory || data.category || 'General',
-            departments: data.departments || [data.department || data.roleCategory || data.category || 'General'],
-            location: data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || 'Nashik, Maharashtra'),
-            city: data.city || data.location || 'Nashik',
-            genderRequirement: data.genderRequirement || data.gender || data.genderPreference || 'Any',
-            gender: data.gender || data.genderRequirement || 'Any',
-            employmentType: data.employmentType || data.jobType || 'Full-Time',
-            salary: data.salary || data.salaryRange || (data.minSalary && data.maxSalary ? `₹${data.minSalary} - ₹${data.maxSalary} / month` : 'Competitive CTC'),
-            minSalary: data.minSalary,
-            maxSalary: data.maxSalary,
-            minExperience: parsedExp.minExperience,
-            maxExperience: parsedExp.maxExperience,
-            experience: parsedExp.experience,
-            qualification: data.qualification || data.education || data.qualifications || 'Diploma / Graduate',
-            education: data.education || data.qualification || data.qualifications || 'Diploma / Graduate',
-            skills: Array.isArray(data.skills) ? data.skills : (data.skills ? String(data.skills).split(',').map((s: string) => s.trim()) : []),
-            accessCode,
-            status: data.status || 'Active',
-            deadline: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDeadline || data.endDate || data.interviewDates || '',
-            deadlineDate: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDeadline || data.endDate || data.interviewDates || '',
-            isMock: Boolean(data.isMock),
-          };
-        });
-        mergeJobs();
-      },
-      (error) => {
-        console.error('Error fetching interviews for resume dump:', error);
-      }
-    );
-
-    const qJobs = query(collection(db, 'jobs'), limit(80));
-    const unsubJobs = onSnapshot(
-      qJobs,
-      (snapshot) => {
-        activeJobsList = snapshot.docs.map((docSnap) => {
-          const data = docSnap.data();
-          const jobNo = data.jobNo ? String(data.jobNo).trim() : '';
-          const accessCode = jobNo || data.accessCode || docSnap.id.slice(0, 6).toUpperCase();
-          const parsedExp = parseExpMinMax(data);
-          return {
-            id: docSnap.id,
-            jobNo,
-            title: data.title || 'Untitled Job Role',
-            company: data.company || data.companyName || 'Company',
-            companyName: data.companyName || data.company || 'Company',
-            description: data.description || data.jobDescription || '',
-            industrySector: data.industrySector || data.sector || data.industryName || data.industry || '',
-            sector: data.sector || data.industrySector || data.industryName || '',
-            department: data.department || data.roleCategory || data.category || 'General',
-            departments: data.departments || [data.department || data.roleCategory || data.category || 'General'],
-            location: data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || 'Nashik, Maharashtra'),
-            city: data.city || data.location || 'Nashik',
-            genderRequirement: data.genderRequirement || data.gender || data.genderPreference || 'Any',
-            gender: data.gender || data.genderRequirement || 'Any',
-            employmentType: data.employmentType || data.jobType || 'Full-Time',
-            salary: data.salary || data.salaryRange || (data.minSalary && data.maxSalary ? `₹${data.minSalary} - ₹${data.maxSalary} / month` : 'Competitive CTC'),
-            minSalary: data.minSalary,
-            maxSalary: data.maxSalary,
-            minExperience: parsedExp.minExperience,
-            maxExperience: parsedExp.maxExperience,
-            experience: parsedExp.experience,
-            qualification: data.qualification || data.education || data.qualifications || 'Diploma / Graduate',
-            education: data.education || data.qualification || data.qualifications || 'Diploma / Graduate',
-            skills: Array.isArray(data.skills) ? data.skills : (data.skills ? String(data.skills).split(',').map((s: string) => s.trim()) : []),
-            accessCode,
-            status: data.status || 'Active',
-            deadline: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDeadline || data.endDate || data.interviewDates || '',
-            deadlineDate: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDeadline || data.endDate || data.interviewDates || '',
-            isMock: Boolean(data.isMock),
-          };
-        });
-        mergeJobs();
-      },
-      (error) => {
+        try {
+          sessionStorage.setItem(RESUME_DUMP_JOBS_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: combined }));
+        } catch {
+          // ignore storage quota errors
+        }
+        if (active) setJobs(combined);
+      } catch (error) {
         console.error('Error fetching jobs for resume dump:', error);
       }
-    );
+    };
 
+    loadJobs();
     return () => {
-      unsubInterviews();
-      unsubJobs();
+      active = false;
     };
   }, [user]);
 
-  useEffect(() => {
+  const fetchCandidatesFromFirestore = async (forceRefresh = false) => {
     if (!user) {
       setCandidates([]);
       setLoading(false);
       return;
     }
 
-    setLoading(true);
-    const candidatesQuery = query(collection(db, 'resumeDumpCandidates'), limit(250));
-
-    const unsubscribe = onSnapshot(
-      candidatesQuery,
-      (snapshot) => {
-        const records = snapshot.docs
-          .map((snapshotDoc) => {
-            const data = snapshotDoc.data();
-            const prof = (data.profile && typeof data.profile === 'object') ? data.profile : {};
-
-            const name = data.name || prof.name || '';
-            const email = data.email || prof.email || '';
-            const phone = data.phone || prof.phone || '';
-            const location = data.location || data.city || prof.location || prof.city || '';
-            const gender = data.gender || prof.gender || '';
-            const totalExperienceYears = data.totalExperienceYears !== undefined && data.totalExperienceYears !== null
-              ? data.totalExperienceYears
-              : (prof.totalExperienceYears !== undefined && prof.totalExperienceYears !== null
-                ? prof.totalExperienceYears
-                : (data.experienceYears ?? prof.experienceYears ?? 0));
-            const skills = Array.isArray(data.skills) && data.skills.length > 0
-              ? data.skills
-              : (Array.isArray(prof.skills) ? prof.skills : []);
-            const education = Array.isArray(data.education) && data.education.length > 0
-              ? data.education
-              : (Array.isArray(prof.education) ? prof.education : (data.education ? [{ degree: String(data.education) }] : (prof.education ? [{ degree: String(prof.education) }] : [])));
-            const domains = Array.isArray(data.domains) && data.domains.length > 0
-              ? data.domains
-              : (Array.isArray(prof.domains) ? prof.domains : (data.domain ? [data.domain] : (prof.domain ? [prof.domain] : [])));
-            const sectors = Array.isArray(data.sectors) && data.sectors.length > 0
-              ? data.sectors
-              : (Array.isArray(prof.sectors) ? prof.sectors : (data.sector ? [data.sector] : (prof.sector ? [prof.sector] : [])));
-            const departments = Array.isArray(data.departments) && data.departments.length > 0
-              ? data.departments
-              : (Array.isArray(prof.departments) ? prof.departments : (data.department ? [data.department] : (prof.department ? [prof.department] : [])));
-
-            const parsedEmpTypes = normalizeEmploymentTypes({ ...prof, ...data });
-
-            return {
-              ...prof,
-              ...data,
-              id: snapshotDoc.id,
-              name,
-              email,
-              phone,
-              location,
-              city: location,
-              gender,
-              totalExperienceYears,
-              experienceYears: totalExperienceYears,
-              employmentTypes: parsedEmpTypes,
-              employmentType: parsedEmpTypes.join(', ') || data.employmentType || prof.employmentType || '',
-              skills,
-              education,
-              domains,
-              domain: data.domain || prof.domain || domains.join(', '),
-              sectors,
-              sector: data.sector || prof.sector || sectors[0] || '',
-              departments,
-              department: data.department || prof.department || departments[0] || '',
-              resumeUrl: data.resumeUrl || prof.resumeUrl || '',
-              resumeFileName: data.resumeFileName || prof.resumeFileName || data.fileName || 'resume',
-              resumeText: data.resumeText || prof.resumeText || '',
-              summary: data.summary || prof.summary || '',
-              currentTitle: data.currentTitle || prof.currentTitle || data.sourceJobTitle || '',
-            } as ResumeDumpCandidate;
-          })
-          .filter((c: any) => {
-            // Include all candidates from global pool, public upload portal, and recruiter collections
-            return Boolean(c && (c.name || c.email || c.phone || c.skills?.length > 0 || c.resumeFileName));
-          })
-          .sort((left, right) => toMillis(right.updatedAt || right.createdAt) - toMillis(left.updatedAt || left.createdAt));
-        setCandidates(dedupeCandidatesByIdentity(records, (candidate) => toMillis(candidate.updatedAt || candidate.createdAt)));
-        setLoading(false);
-      },
-      (error) => {
-        console.error('Error loading resume dump:', error);
-        setCandidates([]);
-        setLoading(false);
+    if (!forceRefresh) {
+      try {
+        const cachedRaw = sessionStorage.getItem(CANDIDATES_POOL_CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached?.ts && Date.now() - cached.ts < CACHE_TTL_MS && Array.isArray(cached.items)) {
+            setCandidates(cached.items);
+            setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // ignore cache errors
       }
-    );
+    } else {
+      try {
+        sessionStorage.removeItem(CANDIDATES_POOL_CACHE_KEY);
+      } catch {
+        // ignore
+      }
+    }
 
-    return () => unsubscribe();
+    setLoading(true);
+    try {
+      const snapshot = await getDocs(query(collection(db, 'resumeDumpCandidates'), limit(150)));
+      const records = snapshot.docs
+        .map(mapCandidateDocForDump)
+        .filter((c: any) => Boolean(c && (c.name || c.email || c.phone || c.skills?.length > 0 || c.resumeFileName)))
+        .sort((left, right) => toMillis(right.updatedAt || right.createdAt) - toMillis(left.updatedAt || left.createdAt));
+
+      const deduped = dedupeCandidatesByIdentity(records, (candidate) => toMillis(candidate.updatedAt || candidate.createdAt));
+      try {
+        sessionStorage.setItem(CANDIDATES_POOL_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: deduped }));
+      } catch {
+        // ignore storage quota errors
+      }
+      setCandidates(deduped);
+    } catch (error) {
+      console.error('Error loading resume dump:', error);
+      setCandidates([]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchCandidatesFromFirestore(false);
   }, [user, teamId]);
 
   const uniqueSkillsList = useMemo(() => {
@@ -2294,6 +2288,16 @@ const ResumeDump: React.FC = () => {
             </div>
             <button
               type="button"
+              onClick={() => fetchCandidatesFromFirestore(true)}
+              disabled={loading}
+              className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5] shadow-xs disabled:opacity-50"
+              title="Refresh candidates from database"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 const isAdminRoute = location.pathname.startsWith('/admin') || user?.role === 'admin';
                 navigate(isAdminRoute ? '/admin/add-candidate' : '/recruiter/add-candidate');
@@ -3276,6 +3280,7 @@ const ResumeDump: React.FC = () => {
                       />
                     </th>
                     <th className="whitespace-nowrap px-3 py-3 text-left uppercase text-[10px] tracking-wider font-semibold text-[#73766C] border-b border-[#E4E7DC]">Candidate</th>
+                    <th className="whitespace-nowrap px-3 py-3 text-left uppercase text-[10px] tracking-wider font-semibold text-[#73766C] border-b border-[#E4E7DC]">Enrollment ID</th>
                     {selectedJobId !== 'all' && isTrialActive && (
                       <th className="whitespace-nowrap px-3 py-3 text-left uppercase text-[10px] tracking-wider font-semibold text-[#73766C] border-b border-[#E4E7DC]">Match Score</th>
                     )}
@@ -3320,11 +3325,6 @@ const ResumeDump: React.FC = () => {
                         <div className="geist-caption max-w-[280px] truncate text-xs font-bold text-slate-900 dark:text-white" title={candidate.name}>
                           {candidate.name || 'Unknown Candidate'}
                         </div>
-                        {candidate.enrollmentNumber && (
-                          <span className="inline-flex items-center rounded-full bg-[#111215] text-[#D4F82C] px-2 py-0.5 text-[10px] font-mono font-bold">
-                            {candidate.enrollmentNumber}
-                          </span>
-                        )}
                         {candidate.enrollmentStatus === 'pending_signature' && candidate.signatureToken && (
                           <>
                           <button
@@ -3368,18 +3368,6 @@ const ResumeDump: React.FC = () => {
                           </button>
                           </>
                         )}
-                        {candidate.enrollmentConsentPdfUrl && (
-                          <a
-                            href={candidate.enrollmentConsentPdfUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="inline-flex items-center rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 text-[10px] font-bold hover:bg-emerald-200"
-                            title="View signed enrollment consent PDF"
-                          >
-                            Consent PDF
-                          </a>
-                        )}
                       </div>
                       <div className="geist-small mt-0.5 max-w-[280px] truncate text-[11px] text-gray-600 dark:text-[#9ca3af]" title={candidate.currentTitle}>
                         {candidate.currentTitle || 'Candidate Profile'}
@@ -3412,6 +3400,12 @@ const ResumeDump: React.FC = () => {
                           </div>
                         );
                       })()}
+                    </td>
+
+                    <td className="px-3 py-1.5 whitespace-nowrap">
+                      <span className="font-mono text-xs font-semibold text-[#111215]">
+                        {candidate.enrollmentNumber || '—'}
+                      </span>
                     </td>
 
                     {selectedJobId !== 'all' && isTrialActive && (
@@ -3481,14 +3475,14 @@ const ResumeDump: React.FC = () => {
                         {candidate.resumeFileName}
                       </div>
                     </td>
-                    <td className="px-2.5 py-2 text-right w-[235px] min-w-[235px]" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex flex-col items-end gap-1.5">
-                        {/* Top Action Row: Invite, Hire & Toolbar */}
-                        <div className="flex items-center justify-end gap-1.5">
+                    <td className="px-3 py-2 text-right w-[250px] min-w-[250px]" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex flex-col gap-1.5 w-[236px] ml-auto">
+                        {/* Top Row: Invite, Hire & Utility Icons */}
+                        <div className="flex items-center justify-between gap-1.5">
                           {/* 1. Invite Action Button */}
                           {candidate.isBlocked || candidate.isBanned ? (
                             <span
-                              className="geist-caption inline-flex h-7 items-center gap-1 rounded-[6px] border border-red-500/30 bg-red-500/10 px-2 text-[10px] font-semibold text-red-400 cursor-not-allowed opacity-80"
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-semibold text-red-700 cursor-not-allowed"
                               title="Candidate is banned / blocked from receiving job invites or recommendations"
                             >
                               <Ban size={11} strokeWidth={2} />
@@ -3502,10 +3496,10 @@ const ResumeDump: React.FC = () => {
                                 setSelectedCandidateIds([candidate.id]);
                                 setIsInviteModalOpen(true);
                               }}
-                              className="geist-caption inline-flex h-7 items-center justify-center gap-1 rounded-[6px] border border-gray-300 dark:border-white/[0.14] bg-white text-black dark:bg-white dark:text-black hover:bg-gray-100 dark:hover:bg-[#eaeaea] px-2.5 text-[11px] font-semibold transition-all shadow-xs cursor-pointer"
+                              className="inline-flex h-7 items-center justify-center gap-1 rounded-lg bg-[#111215] hover:bg-[#202227] text-white px-2.5 text-[11px] font-semibold transition-colors cursor-pointer"
                               title="Send interview invitation"
                             >
-                              <Send size={11} strokeWidth={2} />
+                              <Send size={11} className="text-[#D4F82C]" strokeWidth={2} />
                               <span>Invite</span>
                             </button>
                           )}
@@ -3515,56 +3509,53 @@ const ResumeDump: React.FC = () => {
                             type="button"
                             onClick={(e) => { e.stopPropagation(); toggleHiredStatus(candidate); }}
                             disabled={candidate.isBlocked || candidate.isBanned}
-                            className={`geist-caption inline-flex h-7 items-center justify-center gap-1 rounded-[6px] border px-2 text-[11px] font-medium transition-all cursor-pointer ${
+                            className={`inline-flex h-7 items-center justify-center gap-1 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                               candidate.isHired || candidate.doNotSuggest
-                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 shadow-xs'
-                                : 'border-gray-200 dark:border-white/[0.12] bg-white dark:bg-white/[0.04] text-slate-700 dark:text-[#d4d4d4] hover:bg-gray-100 dark:hover:bg-white/[0.08] hover:text-black dark:hover:text-white'
+                                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                : 'border-[#E4E7DC] bg-white text-[#111215] hover:bg-[#F8F9F5]'
                             } disabled:opacity-40 disabled:cursor-not-allowed`}
                             title={candidate.isHired || candidate.doNotSuggest ? 'Unmark Hired' : 'Mark candidate as Hired'}
                           >
-                            <UserCheck size={11} className={candidate.isHired || candidate.doNotSuggest ? 'text-emerald-500' : 'text-slate-500 dark:text-[#8f8f8f]'} strokeWidth={1.8} />
+                            <UserCheck size={11} className={candidate.isHired || candidate.doNotSuggest ? 'text-emerald-600' : 'text-[#575A51]'} strokeWidth={1.8} />
                             <span>{candidate.isHired || candidate.doNotSuggest ? 'Hired' : 'Hire'}</span>
                           </button>
 
-                          {/* 3. Sleek Action Icons Toolbar */}
-                          <div className="flex items-center rounded-[6px] border border-gray-200 dark:border-white/[0.11] bg-gray-50 dark:bg-white/[0.03] p-0.5 shadow-2xs">
-                            {/* View Resume */}
+                          {/* 3. Utility Action Icons */}
+                          <div className="flex h-7 items-center rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] px-0.5">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setPreviewResumeCandidate(candidate);
                               }}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-slate-600 dark:text-[#a1a1aa] hover:bg-white dark:hover:bg-white/10 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#575A51] hover:bg-white hover:text-[#111215] transition-colors cursor-pointer"
                               title="View resume document"
                             >
                               <ExternalLink size={12} strokeWidth={1.8} />
                             </button>
 
-                            {/* Edit Details */}
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleOpenEditCandidateModal(candidate);
                               }}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-slate-600 dark:text-[#a1a1aa] hover:bg-white dark:hover:bg-white/10 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#575A51] hover:bg-white hover:text-[#111215] transition-colors cursor-pointer"
                               title="Edit candidate profile"
                             >
                               <Edit3 size={12} strokeWidth={1.8} />
                             </button>
 
-                            {/* Block / Ban Candidate */}
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 toggleBlockCandidate(candidate);
                               }}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded-[4px] transition-colors cursor-pointer ${
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
                                 candidate.isBlocked || candidate.isBanned
-                                  ? 'bg-red-500/20 text-red-500 dark:text-red-400 hover:bg-red-500/30'
-                                  : 'text-slate-600 dark:text-[#a1a1aa] hover:bg-red-500/10 hover:text-red-500 dark:hover:text-red-400'
+                                  ? 'bg-red-100 text-red-700 hover:bg-red-200'
+                                  : 'text-[#575A51] hover:bg-red-50 hover:text-red-600'
                               }`}
                               title={
                                 candidate.isBlocked || candidate.isBanned
@@ -3575,12 +3566,11 @@ const ResumeDump: React.FC = () => {
                               <Ban size={12} strokeWidth={2} />
                             </button>
 
-                            {/* Delete Candidate */}
                             <button
                               type="button"
                               onClick={(e) => { e.stopPropagation(); confirmDeleteCandidate(candidate); }}
                               disabled={deletingCandidateId === candidate.id}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-[4px] text-slate-600 dark:text-[#a1a1aa] hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors disabled:opacity-40 cursor-pointer"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#575A51] hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-40 cursor-pointer"
                               title="Delete candidate permanently"
                             >
                               <Trash2 size={12} strokeWidth={1.8} />
@@ -3588,19 +3578,19 @@ const ResumeDump: React.FC = () => {
                           </div>
                         </div>
 
-                        {/* Bottom Row: Directly below Invite & Hire options */}
-                        <div className="flex items-center justify-start gap-1.5 w-full">
+                        {/* Bottom Row: Equal-width Secondary Actions */}
+                        <div className="grid grid-cols-2 gap-1.5 w-full">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setMorphResumeCandidate(candidate);
                             }}
-                            className="inline-flex h-6 items-center justify-center gap-1.5 rounded-[6px] border border-purple-500/35 bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 dark:text-purple-300 px-2.5 text-[10px] font-bold transition-all shadow-xs cursor-pointer active:scale-95"
+                            className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-white text-[#111215] px-2 text-[11px] font-semibold transition-colors cursor-pointer"
                             title="Masked Resume (Blind Client Copy: Auto-blanks email, phone & web links)"
                           >
-                            <Wand2 size={11} className="text-purple-500 shrink-0" strokeWidth={2.2} />
-                            <span>Masked Resume</span>
+                            <Wand2 size={11} className="text-[#575A51] shrink-0" strokeWidth={2} />
+                            <span className="truncate">Masked</span>
                           </button>
                           <button
                             type="button"
@@ -3609,10 +3599,10 @@ const ResumeDump: React.FC = () => {
                               setCopiedOnboardMsg(false);
                               setOnboardCandidate(candidate);
                             }}
-                            className="inline-flex h-6 items-center justify-center gap-1 rounded-[6px] border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 px-2.5 text-[10px] font-bold transition-all shadow-xs cursor-pointer active:scale-95"
+                            className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-white text-[#111215] px-2 text-[11px] font-semibold transition-colors cursor-pointer"
                             title="Get candidate login ID, password & onboarding message to share"
                           >
-                            <KeyRound size={11} className="text-emerald-600 shrink-0" strokeWidth={2.2} />
+                            <KeyRound size={11} className="text-[#575A51] shrink-0" strokeWidth={2} />
                             <span>Onboard</span>
                           </button>
                         </div>

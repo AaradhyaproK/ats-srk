@@ -568,161 +568,108 @@ export default function KanbanPipeline() {
       setLoading(false);
     };
 
-    const unsubs: (() => void)[] = [];
+    let active = true;
 
-    // A. Query Jobs & Interviews (capped for Firebase read optimization)
-    if (isAdmin) {
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'interviews'), limit(80)),
-          (snap) => {
-            interviewsBySource['all'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-            mergeAllData();
-          },
-          () => setLoading(false)
-        )
-      );
-      unsubs.push(
-        onSnapshot(
-          query(collection(db, 'jobs'), limit(80)),
-          (snap) => {
-            directJobsBySource['all'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-            mergeAllData();
-          },
-          () => {}
-        )
-      );
-    } else {
-      if (primaryUid) {
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'interviews'), where('teamId', '==', primaryUid), limit(60)),
-            (snap) => {
-              interviewsBySource['team'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              mergeAllData();
-            },
-            () => setLoading(false)
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'jobs'), where('teamId', '==', primaryUid), limit(60)),
-            (snap) => {
-              directJobsBySource['team'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              mergeAllData();
+    const loadKanbanData = async () => {
+      try {
+        const jobQueries: Promise<any>[] = [];
+        if (isAdmin) {
+          jobQueries.push(
+            getDocs(query(collection(db, 'interviews'), limit(60))).then(s => ({ type: 'int', key: 'all', docs: s.docs })).catch(() => null),
+            getDocs(query(collection(db, 'jobs'), limit(60))).then(s => ({ type: 'job', key: 'all', docs: s.docs })).catch(() => null)
+          );
+        } else {
+          if (primaryUid) {
+            jobQueries.push(
+              getDocs(query(collection(db, 'interviews'), where('teamId', '==', primaryUid), limit(50))).then(s => ({ type: 'int', key: 'team', docs: s.docs })).catch(() => null),
+              getDocs(query(collection(db, 'jobs'), where('teamId', '==', primaryUid), limit(50))).then(s => ({ type: 'job', key: 'team', docs: s.docs })).catch(() => null),
+              getDocs(query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid), limit(50))).then(s => ({ type: 'int', key: 'primary', docs: s.docs })).catch(() => null),
+              getDocs(query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid), limit(50))).then(s => ({ type: 'job', key: 'primary', docs: s.docs })).catch(() => null)
+            );
+          }
+          if (userUid && userUid !== primaryUid) {
+            jobQueries.push(
+              getDocs(query(collection(db, 'interviews'), where('recruiterUID', '==', userUid), limit(40))).then(s => ({ type: 'int', key: 'user', docs: s.docs })).catch(() => null),
+              getDocs(query(collection(db, 'jobs'), where('recruiterUID', '==', userUid), limit(40))).then(s => ({ type: 'job', key: 'user', docs: s.docs })).catch(() => null)
+            );
+          }
+        }
+
+        let cachedPoolItems: any[] | null = null;
+        try {
+          const poolRaw = sessionStorage.getItem('srk_candidates_pool_cache_v1');
+          if (poolRaw) {
+            const parsedPool = JSON.parse(poolRaw);
+            if (parsedPool?.ts && Date.now() - parsedPool.ts < 5 * 60 * 1000 && Array.isArray(parsedPool.items)) {
+              cachedPoolItems = parsedPool.items;
             }
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'interviews'), where('recruiterUID', '==', primaryUid), limit(60)),
-            (snap) => {
-              interviewsBySource['primary'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              mergeAllData();
-            },
-            () => setLoading(false)
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'jobs'), where('recruiterUID', '==', primaryUid), limit(60)),
-            (snap) => {
-              directJobsBySource['primary'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              mergeAllData();
-            }
-          )
-        );
-      }
+          }
+        } catch {}
 
-      if (userUid && userUid !== primaryUid) {
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'interviews'), where('recruiterUID', '==', userUid), limit(50)),
-            (snap) => {
-              interviewsBySource['user'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              mergeAllData();
-            },
-            () => setLoading(false)
-          )
-        );
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'jobs'), where('recruiterUID', '==', userUid), limit(50)),
-            (snap) => {
-              directJobsBySource['user'] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-              mergeAllData();
-            }
-          )
-        );
-      }
-    }
+        const [jobResults, appsSnap, jobAppsSnap, candsSnap, deletedSnap] = await Promise.all([
+          Promise.all(jobQueries),
+          getDocs(
+            routeInterviewId
+              ? query(collection(db, 'candidateApplications'), where('jobId', '==', routeInterviewId), limit(150))
+              : query(collection(db, 'candidateApplications'), limit(120))
+          ).catch(() => null),
+          getDocs(
+            routeInterviewId
+              ? query(collection(db, 'jobApplications'), where('jobId', '==', routeInterviewId), limit(150))
+              : query(collection(db, 'jobApplications'), limit(120))
+          ).catch(() => null),
+          cachedPoolItems ? Promise.resolve(null) : getDocs(query(collection(db, 'resumeDumpCandidates'), limit(120))).catch(() => null),
+          getDocs(query(collection(db, 'deletedApplications'), limit(100))).catch(() => null),
+        ]);
 
-    // B. Query Candidate Applications (scoped to routeInterviewId when opened for a specific job)
-    unsubs.push(
-      onSnapshot(
-        routeInterviewId
-          ? query(collection(db, 'candidateApplications'), where('jobId', '==', routeInterviewId), limit(200))
-          : query(collection(db, 'candidateApplications'), limit(150)),
-        (snap) => {
-          candidateAppsList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          mergeAllData();
-        },
-        () => mergeAllData()
-      )
-    );
-    unsubs.push(
-      onSnapshot(
-        routeInterviewId
-          ? query(collection(db, 'jobApplications'), where('jobId', '==', routeInterviewId), limit(200))
-          : query(collection(db, 'jobApplications'), limit(150)),
-        (snap) => {
-          jobAppsList = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-          mergeAllData();
-        },
-        () => mergeAllData()
-      )
-    );
+        if (!active) return;
 
-    // C. Query Profiles for Resumes
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'resumeDumpCandidates'), limit(150)),
-        (snap) => {
-          const map = new Map<string, any>();
-          snap.docs.forEach((d) => {
+        jobResults.forEach((res) => {
+          if (!res) return;
+          const mapped = res.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+          if (res.type === 'int') interviewsBySource[res.key] = mapped;
+          else directJobsBySource[res.key] = mapped;
+        });
+
+        candidateAppsList = appsSnap ? appsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+        jobAppsList = jobAppsSnap ? jobAppsSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+
+        const map = new Map<string, any>();
+        if (cachedPoolItems) {
+          cachedPoolItems.forEach((data: any) => {
+            const em = (data.email || data.profile?.email || '').toLowerCase().trim();
+            if (em) map.set(em, data);
+          });
+        } else {
+          candsSnap?.docs.forEach((d) => {
             const data = d.data();
             const em = (data.email || data.profile?.email || '').toLowerCase().trim();
             if (em) map.set(em, data);
           });
-          profilesMap = map;
-          mergeAllData();
-        },
-        () => {}
-      )
-    );
+        }
+        profilesMap = map;
 
-    // D. Deleted Applications Tombstones
-    unsubs.push(
-      onSnapshot(
-        query(collection(db, 'deletedApplications'), limit(150)),
-        (snap) => {
-          const s = new Set<string>();
-          snap.docs.forEach((d) => {
-            s.add(d.id);
-            const data = d.data();
-            if (data.candidateEmail && data.jobId) {
-              s.add(`${data.candidateEmail.toLowerCase().trim()}_${data.jobId}`);
-            }
-          });
-          deletedKeys = s;
-          mergeAllData();
-        },
-        () => {}
-      )
-    );
+        const s = new Set<string>();
+        deletedSnap?.docs.forEach((d) => {
+          s.add(d.id);
+          const data = d.data();
+          if (data.candidateEmail && data.jobId) {
+            s.add(`${data.candidateEmail.toLowerCase().trim()}_${data.jobId}`);
+          }
+        });
+        deletedKeys = s;
+
+        mergeAllData();
+      } catch (err) {
+        console.warn('Error loading KanbanPipeline data:', err);
+        if (active) setLoading(false);
+      }
+    };
+
+    loadKanbanData();
 
     return () => {
-      unsubs.forEach((u) => u());
+      active = false;
     };
   }, [user?.uid, userProfile]);
 

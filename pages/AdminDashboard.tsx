@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useRef, useLayoutEffect, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
 import gsap from 'gsap';
-import { collection, query, where, doc, deleteDoc, setDoc, serverTimestamp, updateDoc, orderBy, onSnapshot, collectionGroup, limit } from 'firebase/firestore';
+import { collection, query, where, doc, deleteDoc, setDoc, serverTimestamp, updateDoc, orderBy, getDocs, getDoc, collectionGroup, limit } from 'firebase/firestore';
+import { getAdminCounters, AdminCounters } from '../services/adminCounterService';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword, signOut } from 'firebase/auth';
 import { db, auth } from '../services/firebase';
@@ -76,46 +77,115 @@ const AdminDashboard: React.FC = () => {
     } catch {}
   }, [setTheme]);
 
-  // Load Real-time Data
-  useEffect(() => {
-    // 1. Recruiter Requests
-    const qRequests = query(collection(db, 'recruiterRequests'), where('status', '==', 'pending'));
-    const unsubRequests = onSnapshot(qRequests, (snap) => {
-      setRequests(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('recruiterRequests listener error:', err.message));
+  // Load Cached & Bounded Data (replaces 12 live onSnapshot listeners to minimize Firebase reads)
+  const [adminCounters, setAdminCounters] = useState<AdminCounters | null>(null);
 
-    // 2. Users (capped to keep within Spark free plan)
-    const qUsers = query(collection(db, 'users'), limit(250));
-    const unsubUsers = onSnapshot(qUsers, (snap) => {
-      setUsers(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('users listener error:', err.message));
+  const loadAdminDashboardData = async (forceRefresh = false) => {
+    const CACHE_KEY = 'srk_admin_dash_cache_v1';
+    const CACHE_TTL = 5 * 60 * 1000;
 
-    // 3. Interviews & Posted Jobs (single shared listener to avoid duplicate reads)
-    const qInterviews = query(collection(db, 'interviews'), orderBy('createdAt', 'desc'), limit(250));
-    const unsubInterviews = onSnapshot(qInterviews, (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setJobs(list);
-      setInterviews(list);
-      setLoading(false);
-    }, (err) => {
-      console.warn('interviews real-time listener error:', err.message);
-      setLoading(false);
-    });
-    const unsubJobs = () => {};
+    if (!forceRefresh) {
+      try {
+        const raw = sessionStorage.getItem(CACHE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.ts && Date.now() - parsed.ts < CACHE_TTL && parsed.data) {
+            const d = parsed.data;
+            setRequests(d.requests || []);
+            setUsers(d.users || []);
+            setJobs(d.jobs || []);
+            setInterviews(d.jobs || []);
+            setTransactions(d.transactions || []);
+            setContactSubmissions(d.contactSubmissions || []);
+            setBugReports(d.bugReports || []);
+            setAllReviews(d.allReviews || []);
+            setCandidateConsents(d.candidateConsents || []);
+            setAllAttempts(d.allAttempts || []);
+            if (d.perInterviewPrice) setPerInterviewPrice(d.perInterviewPrice);
+            if (d.counters) setAdminCounters(d.counters);
+            setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // ignore cache parse errors
+      }
+    } else {
+      try {
+        sessionStorage.removeItem(CACHE_KEY);
+      } catch {}
+    }
 
-    // 4. Transactions
-    const qTransactions = query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(250));
-    const unsubTransactions = onSnapshot(qTransactions, (snap) => {
-      setTransactions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('transactions listener error:', err.message));
+    setLoading(true);
+    try {
+      const [
+        counters,
+        reqSnap,
+        usersSnap,
+        interviewsSnap,
+        txSnap,
+        pricingSnap,
+        contactSnap,
+        bugsSnap,
+        reviewsSnap,
+        consentsSnap,
+        attemptsSnap,
+        topRespSnap,
+      ] = await Promise.all([
+        getAdminCounters(forceRefresh),
+        getDocs(query(collection(db, 'recruiterRequests'), where('status', '==', 'pending'), limit(50))).catch(() => null),
+        getDocs(query(collection(db, 'users'), limit(100))).catch(() => null),
+        getDocs(query(collection(db, 'interviews'), orderBy('createdAt', 'desc'), limit(80))).catch(() => null),
+        getDocs(query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(60))).catch(() => null),
+        getDoc(doc(db, 'settings', 'pricing')).catch(() => null),
+        getDocs(query(collection(db, 'contactSubmissions'), orderBy('createdAt', 'desc'), limit(40))).catch(() => null),
+        getDocs(query(collection(db, 'bugReports'), orderBy('createdAt', 'desc'), limit(40))).catch(() => null),
+        getDocs(query(collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(40))).catch(() => null),
+        getDocs(query(collection(db, 'candidateConsents'), orderBy('createdAt', 'desc'), limit(60))).catch(() => null),
+        getDocs(query(collectionGroup(db, 'attempts'), limit(100))).catch(() => null),
+        getDocs(query(collection(db, 'candidateResponses'), limit(100))).catch(() => null),
+      ]);
 
-    // 6. Admin Profile - Real-time
-    let unsubAdmin = () => { };
-    const currentUser = auth.currentUser;
-    if (currentUser) {
-      unsubAdmin = onSnapshot(doc(db, 'users', currentUser.uid), (docSnap) => {
-        if (docSnap.exists()) {
-          setAdminData({ id: docSnap.id, ...docSnap.data() });
+      const reqList = reqSnap ? reqSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const usersList = usersSnap ? usersSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const jobsList = interviewsSnap ? interviewsSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const txList = txSnap ? txSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const contactList = contactSnap ? contactSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const bugsList = bugsSnap ? bugsSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const reviewsList = reviewsSnap ? reviewsSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const consentsList = consentsSnap ? consentsSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const priceVal = pricingSnap?.exists() ? (Number(pricingSnap.data().perInterviewPrice) || 150) : 150;
+
+      const mergedMap = new Map<string, any>();
+      attemptsSnap?.docs.forEach(d => mergedMap.set(d.id, { id: d.id, ...d.data() }));
+      topRespSnap?.docs.forEach(d => {
+        if (!mergedMap.has(d.id)) mergedMap.set(d.id, { id: d.id, ...d.data() });
+        else mergedMap.set(d.id, { ...mergedMap.get(d.id), ...d.data() });
+      });
+      const attemptsList = Array.from(mergedMap.values()).sort((a, b) => {
+        const timeA = a.submittedAt?.seconds || (a.submittedAt?.toDate ? a.submittedAt.toDate().getTime() / 1000 : 0);
+        const timeB = b.submittedAt?.seconds || (b.submittedAt?.toDate ? b.submittedAt.toDate().getTime() / 1000 : 0);
+        return timeB - timeA;
+      });
+
+      setAdminCounters(counters);
+      setRequests(reqList);
+      setUsers(usersList);
+      setJobs(jobsList);
+      setInterviews(jobsList);
+      setTransactions(txList);
+      setPerInterviewPrice(priceVal);
+      setContactSubmissions(contactList);
+      setBugReports(bugsList);
+      setAllReviews(reviewsList);
+      setCandidateConsents(consentsList);
+      setAllAttempts(attemptsList);
+
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        const adminDoc = usersList.find((u: any) => u.id === currentUser.uid);
+        if (adminDoc) {
+          setAdminData(adminDoc);
         } else {
           setAdminData({
             id: currentUser.uid,
@@ -123,123 +193,41 @@ const AdminDashboard: React.FC = () => {
             role: 'admin',
             fullname: 'Super Admin'
           });
-          setDoc(doc(db, 'users', currentUser.uid), {
-            uid: currentUser.uid,
-            email: currentUser.email || 'admin@snab.co.in',
-            fullname: 'Super Admin',
-            role: 'admin',
-            adminVerified: true,
-            accountStatus: 'active',
-            createdAt: serverTimestamp()
-          }, { merge: true }).catch(() => {});
         }
-      }, (err) => {
-        console.warn('admin profile listener error:', err.message);
-        setAdminData({
-          id: currentUser.uid,
-          email: currentUser.email || 'admin@snab.co.in',
-          role: 'admin',
-          fullname: 'Super Admin'
-        });
-      });
-    }
-
-    // 7. Contact Submissions
-    const qContact = query(collection(db, 'contactSubmissions'), orderBy('createdAt', 'desc'), limit(200));
-    const unsubContact = onSnapshot(qContact, (snap) => {
-      setContactSubmissions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('contactSubmissions listener error:', err.message));
-
-    // 8. Bug Reports
-    const qBugs = query(collection(db, 'bugReports'), orderBy('createdAt', 'desc'), limit(200));
-    const unsubBugs = onSnapshot(qBugs, (snap) => {
-      setBugReports(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('bugReports listener error:', err.message));
-
-    // 9. All Reviews
-    const qReviews = query(collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(200));
-    const unsubReviews = onSnapshot(qReviews, (snap) => {
-      setAllReviews(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.warn('reviews listener error:', err.message));
-
-    // 10. Universal Interview Price - Real-time
-    const unsubPricing = onSnapshot(doc(db, 'settings', 'pricing'), (docSnap) => {
-      if (docSnap.exists()) {
-        setPerInterviewPrice(Number(docSnap.data().perInterviewPrice) || 150);
       }
-    }, (err) => console.warn('pricing listener error:', err.message));
 
-    const qConsents = query(collection(db, 'candidateConsents'), orderBy('createdAt', 'desc'), limit(200));
-    const unsubConsents = onSnapshot(qConsents, (snap) => {
-      setCandidateConsents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (error) => {
-      console.warn('Error loading candidate consents:', error.message);
-    });
+      try {
+        sessionStorage.setItem(
+          CACHE_KEY,
+          JSON.stringify({
+            ts: Date.now(),
+            data: {
+              counters,
+              requests: reqList,
+              users: usersList,
+              jobs: jobsList,
+              transactions: txList,
+              perInterviewPrice: priceVal,
+              contactSubmissions: contactList,
+              bugReports: bugsList,
+              allReviews: reviewsList,
+              candidateConsents: consentsList,
+              allAttempts: attemptsList,
+            },
+          })
+        );
+      } catch {
+        // ignore storage quota errors
+      }
+    } catch (err) {
+      console.warn('Error loading admin dashboard:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    return () => {
-      unsubRequests();
-      unsubUsers();
-      unsubJobs();
-      unsubTransactions();
-      unsubInterviews();
-      unsubAdmin();
-      unsubContact();
-      unsubBugs();
-      unsubReviews();
-      unsubPricing();
-      unsubConsents();
-    };
-  }, []);
-
-  // Live tracking of all attempts across all recruiter interviews (including deleted jobs)
   useEffect(() => {
-    const attemptsMap = new Map<string, any>();
-    const topLevelMap = new Map<string, any>();
-
-    const updateAllAttemptsState = () => {
-      const mergedMap = new Map<string, any>();
-      attemptsMap.forEach((val, key) => mergedMap.set(key, val));
-      topLevelMap.forEach((val, key) => {
-        if (!mergedMap.has(key)) {
-          mergedMap.set(key, val);
-        } else {
-          mergedMap.set(key, { ...mergedMap.get(key), ...val });
-        }
-      });
-
-      const all = Array.from(mergedMap.values());
-      all.sort((a, b) => {
-        const timeA = a.submittedAt?.seconds || (a.submittedAt?.toDate ? a.submittedAt.toDate().getTime() / 1000 : 0);
-        const timeB = b.submittedAt?.seconds || (b.submittedAt?.toDate ? b.submittedAt.toDate().getTime() / 1000 : 0);
-        return timeB - timeA;
-      });
-      setAllAttempts(all);
-    };
-
-    const unsubAttempts = onSnapshot(query(collectionGroup(db, 'attempts')), (snap) => {
-      attemptsMap.clear();
-      snap.docs.forEach(doc => {
-        attemptsMap.set(doc.id, { id: doc.id, ...doc.data() });
-      });
-      updateAllAttemptsState();
-    }, (err) => {
-      console.error("Error loading collectionGroup attempts:", err);
-    });
-
-    const unsubTopLevel = onSnapshot(collection(db, 'candidateResponses'), (snap) => {
-      topLevelMap.clear();
-      snap.docs.forEach(doc => {
-        topLevelMap.set(doc.id, { id: doc.id, ...doc.data() });
-      });
-      updateAllAttemptsState();
-    }, (err) => {
-      console.error("Error loading top-level candidateResponses:", err);
-    });
-
-    return () => {
-      unsubAttempts();
-      unsubTopLevel();
-    };
+    loadAdminDashboardData(false);
   }, []);
 
   // GSAP Initial Page Animation
@@ -872,9 +860,9 @@ const AdminDashboard: React.FC = () => {
               { id: 'postJob', label: 'Post Job', icon: PlusCircle },
               { id: 'hotLeads', label: 'Candidate Responses', icon: Flame },
               { id: 'pipeline', label: 'Pipeline Kanban', icon: Kanban },
-              { id: 'requests', label: 'Requests', icon: UserCheck, count: requests.length },
-              { id: 'users', label: 'Users', icon: Users, count: users.length },
-              { id: 'jobs', label: 'Interviews', icon: FileText, count: jobs.length },
+              { id: 'requests', label: 'Requests', icon: UserCheck, count: adminCounters?.pendingRequests ?? requests.length },
+              { id: 'users', label: 'Users', icon: Users, count: adminCounters?.totalUsers ?? users.length },
+              { id: 'jobs', label: 'Interviews', icon: FileText, count: adminCounters?.totalJobs ?? jobs.length },
               { id: 'consents', label: 'Candidate Consent', icon: ShieldCheck, count: candidateConsents.length },
               { id: 'transactions', label: 'Transactions', icon: DollarSign },
               { id: 'reviews', label: 'Reviews', icon: Star, count: allReviews.filter(r => !r.approved).length },
@@ -924,9 +912,9 @@ const AdminDashboard: React.FC = () => {
             { id: 'postJob', label: 'Post Job', icon: PlusCircle },
             { id: 'hotLeads', label: 'Candidate Responses', icon: Flame },
             { id: 'pipeline', label: 'Pipeline Kanban', icon: Kanban },
-            { id: 'requests', label: 'Requests', icon: UserCheck, count: requests.length },
-            { id: 'users', label: 'Users', icon: Users, count: users.length },
-            { id: 'jobs', label: 'Interviews', icon: FileText, count: jobs.length },
+            { id: 'requests', label: 'Requests', icon: UserCheck, count: adminCounters?.pendingRequests ?? requests.length },
+            { id: 'users', label: 'Users', icon: Users, count: adminCounters?.totalUsers ?? users.length },
+            { id: 'jobs', label: 'Interviews', icon: FileText, count: adminCounters?.totalJobs ?? jobs.length },
             { id: 'consents', label: 'Candidate Consent', icon: ShieldCheck, count: candidateConsents.length },
             { id: 'transactions', label: 'Transactions', icon: DollarSign },
             { id: 'reviews', label: 'Reviews', icon: Star, count: allReviews.filter(r => !r.approved).length },
@@ -1117,7 +1105,7 @@ const AdminDashboard: React.FC = () => {
                       <div className="flex justify-between items-start">
                         <div>
                           <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider font-sans">Total Completed Responses</p>
-                          <h3 className="text-2xl sm:text-3xl font-black mt-2 text-gray-900 dark:text-white font-sans">{allAttempts.length}</h3>
+                          <h3 className="text-2xl sm:text-3xl font-black mt-2 text-gray-900 dark:text-white font-sans">{adminCounters?.totalResponses ?? allAttempts.length}</h3>
                         </div>
                         <div className="p-3 bg-blue-500/10 text-blue-600 rounded-2xl group-hover:scale-110 transition-transform">
                           <FileText className="w-6 h-6" />
@@ -1174,7 +1162,7 @@ const AdminDashboard: React.FC = () => {
                       <div className="flex justify-between items-start">
                         <div>
                           <p className="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider font-sans">Total Posted Campaigns</p>
-                          <h3 className="text-2xl sm:text-3xl font-black mt-2 text-gray-900 dark:text-white font-sans">{jobs.length}</h3>
+                          <h3 className="text-2xl sm:text-3xl font-black mt-2 text-gray-900 dark:text-white font-sans">{adminCounters?.totalJobs ?? jobs.length}</h3>
                         </div>
                         <div className="p-3 bg-orange-500/10 text-orange-600 rounded-2xl group-hover:scale-110 transition-transform">
                           <Video className="w-6 h-6" />

@@ -1353,23 +1353,41 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     const fetchAssessmentsAndResults = async () => {
       setAssessmentsLoading(true);
       try {
-        // 1. Fetch available tests from tests collection
-        const testsSnap = await getDocs(collection(db, 'tests')).catch(() => null);
-        const testsList: any[] = [];
-        if (testsSnap && !testsSnap.empty) {
-          testsSnap.docs.forEach((docSnap) => {
-            const data = docSnap.data();
-            const statusLower = String(data.status || '').trim().toLowerCase();
-            if (statusLower !== 'inactive' && statusLower !== 'archived') {
-              testsList.push({
-                id: docSnap.id,
-                ...data,
-                passingScore: Number(data.passingScore ?? 70),
-                duration: Number(data.duration ?? 30),
-                questionsCount: Array.isArray(data.questions) ? data.questions.length : 0,
-              });
+        // 1. Fetch available tests from tests collection (cached 5 min + capped to limit(40))
+        const TESTS_CACHE_KEY = 'srk_candidate_tests_cache_v1';
+        let testsList: any[] = [];
+        let loadedTestsFromCache = false;
+        try {
+          const cachedRaw = sessionStorage.getItem(TESTS_CACHE_KEY);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached?.ts && Date.now() - cached.ts < 5 * 60 * 1000 && Array.isArray(cached.items)) {
+              testsList = cached.items;
+              loadedTestsFromCache = true;
             }
-          });
+          }
+        } catch {}
+
+        if (!loadedTestsFromCache) {
+          const testsSnap = await getDocs(query(collection(db, 'tests'), limit(40))).catch(() => null);
+          if (testsSnap && !testsSnap.empty) {
+            testsSnap.docs.forEach((docSnap) => {
+              const data = docSnap.data();
+              const statusLower = String(data.status || '').trim().toLowerCase();
+              if (statusLower !== 'inactive' && statusLower !== 'archived') {
+                testsList.push({
+                  id: docSnap.id,
+                  ...data,
+                  passingScore: Number(data.passingScore ?? 70),
+                  duration: Number(data.duration ?? 30),
+                  questionsCount: Array.isArray(data.questions) ? data.questions.length : 0,
+                });
+              }
+            });
+          }
+          try {
+            sessionStorage.setItem(TESTS_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: testsList }));
+          } catch {}
         }
 
         // 2. Fetch candidate test submissions from testSubmissions collection

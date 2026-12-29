@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { collection, onSnapshot, query, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, limit, query, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import HireXLogo, { HireXMark } from '../components/HireXLogo';
 import { useMessageBox } from '../components/MessageBox';
@@ -250,128 +250,104 @@ const ActiveJobsPage: React.FC = () => {
       setLoading(false);
     };
 
-    const qInterviews = query(collection(db, 'interviews'));
-    const unsubInterviews = onSnapshot(qInterviews, (snapshot) => {
-      interviewsList = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        const jobNo = data.jobNo ? String(data.jobNo).trim() : '';
-        const accessCode = jobNo || data.accessCode || docSnap.id.slice(0, 6).toUpperCase();
-        const resolvedEntryBy = (
-          data.entryBy ||
-          data.entry_by ||
-          data.uploadedBy ||
-          data.uploaded_by ||
-          data.contactPerson ||
-          data.contactPersonName ||
-          (typeof data.createdBy === 'string' ? data.createdBy : data.createdBy?.name) ||
-          data.recruiterName ||
-          'Recruiter'
-        ).toString().trim();
+    const ACTIVE_JOBS_CACHE_KEY = 'srk_public_active_jobs_cache_v1';
+    const ACTIVE_JOBS_CACHE_TTL = 5 * 60 * 1000;
 
-        return {
-          id: docSnap.id,
-          jobNo,
-          title: data.title || 'Untitled Role',
-          entryBy: resolvedEntryBy,
-          recruiterName: resolvedEntryBy,
-          contactPerson: resolvedEntryBy,
-          description: data.description || data.jobDescription || '',
-          industrySector: data.industrySector || data.sector || data.industryName || data.industry || 'General Industry',
-          sector: data.sector || data.industrySector || data.industryName || 'General Industry',
-          department: data.department || data.roleCategory || data.category || 'General',
-          departments: data.departments || [data.department || data.roleCategory || data.category || 'General'],
-          roleCategory: data.roleCategory || data.category || data.department || 'General',
-          location: data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || data.state || 'Nashik, Maharashtra'),
-          city: data.city || data.location || 'Nashik',
-          genderRequirement: data.genderRequirement || data.gender || data.genderPreference || 'Any',
-          gender: data.gender || data.genderRequirement || 'Any',
-          employmentType: data.employmentType || data.jobType || 'Full-Time',
-          salary: data.salary || data.salaryRange || '',
-          minSalary: data.minSalary,
-          maxSalary: data.maxSalary,
-          minExperience: data.minExperience,
-          maxExperience: data.maxExperience,
-          experience: data.experience || (data.minExperience ? `${data.minExperience || 0} - ${data.maxExperience || 2} Years` : 'Freshers & Experienced'),
-          qualification: data.qualification || data.education || data.qualifications || 'Diploma / Graduate',
-          education: data.education || data.qualification || data.qualifications || 'Diploma / Graduate',
-          skills: data.skills || [],
-          deadline: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDates || data.interviewDeadline || data.endDate || '',
-          deadlineDate: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDates || data.interviewDeadline || data.endDate || '',
-          accessCode,
-          status: data.status || 'Active',
-          createdBy: data.createdBy,
-          createdAt: data.createdAt,
-          isMock: Boolean(data.isMock),
-        };
-      });
-      mergeAndSetJobs();
-    }, (error) => {
-      console.error('Error fetching active jobs:', error);
-      setLoading(false);
-    });
+    const mapActiveJobDoc = (docSnap: any) => {
+      const data = docSnap.data();
+      const jobNo = data.jobNo ? String(data.jobNo).trim() : '';
+      const accessCode = jobNo || data.accessCode || docSnap.id.slice(0, 6).toUpperCase();
+      const resolvedEntryBy = (
+        data.entryBy ||
+        data.entry_by ||
+        data.uploadedBy ||
+        data.uploaded_by ||
+        data.contactPerson ||
+        data.contactPersonName ||
+        (typeof data.createdBy === 'string' ? data.createdBy : data.createdBy?.name) ||
+        data.recruiterName ||
+        'Recruiter'
+      ).toString().trim();
 
-    const qJobs = query(collection(db, 'jobs'));
-    const unsubJobs = onSnapshot(qJobs, (snapshot) => {
-      jobsList = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        const jobNo = data.jobNo ? String(data.jobNo).trim() : '';
-        const accessCode = jobNo || data.accessCode || docSnap.id.slice(0, 6).toUpperCase();
-        const resolvedEntryBy = (
-          data.entryBy ||
-          data.entry_by ||
-          data.uploadedBy ||
-          data.uploaded_by ||
-          data.contactPerson ||
-          data.contactPersonName ||
-          (typeof data.createdBy === 'string' ? data.createdBy : data.createdBy?.name) ||
-          data.recruiterName ||
-          'Recruiter'
-        ).toString().trim();
+      return {
+        id: docSnap.id,
+        jobNo,
+        title: data.title || 'Untitled Role',
+        entryBy: resolvedEntryBy,
+        recruiterName: resolvedEntryBy,
+        contactPerson: resolvedEntryBy,
+        description: data.description || data.jobDescription || '',
+        industrySector: data.industrySector || data.sector || data.industryName || data.industry || 'General Industry',
+        sector: data.sector || data.industrySector || data.industryName || 'General Industry',
+        department: data.department || data.roleCategory || data.category || 'General',
+        departments: data.departments || [data.department || data.roleCategory || data.category || 'General'],
+        roleCategory: data.roleCategory || data.category || data.department || 'General',
+        location: data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || data.state || 'Nashik, Maharashtra'),
+        city: data.city || data.location || 'Nashik',
+        genderRequirement: data.genderRequirement || data.gender || data.genderPreference || 'Any',
+        gender: data.gender || data.genderRequirement || 'Any',
+        employmentType: data.employmentType || data.jobType || 'Full-Time',
+        salary: data.salary || data.salaryRange || '',
+        minSalary: data.minSalary,
+        maxSalary: data.maxSalary,
+        minExperience: data.minExperience,
+        maxExperience: data.maxExperience,
+        experience: data.experience || (data.minExperience ? `${data.minExperience || 0} - ${data.maxExperience || 2} Years` : 'Freshers & Experienced'),
+        qualification: data.qualification || data.education || data.qualifications || 'Diploma / Graduate',
+        education: data.education || data.qualification || data.qualifications || 'Diploma / Graduate',
+        skills: data.skills || [],
+        deadline: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDates || data.interviewDeadline || data.endDate || '',
+        deadlineDate: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDates || data.interviewDeadline || data.endDate || '',
+        accessCode,
+        status: data.status || 'Active',
+        createdBy: data.createdBy,
+        createdAt: data.createdAt,
+        isMock: Boolean(data.isMock),
+      };
+    };
 
-        return {
-          id: docSnap.id,
-          jobNo,
-          title: data.title || 'Untitled Role',
-          entryBy: resolvedEntryBy,
-          recruiterName: resolvedEntryBy,
-          contactPerson: resolvedEntryBy,
-          description: data.description || data.jobDescription || '',
-          industrySector: data.industrySector || data.sector || data.industryName || data.industry || 'General Industry',
-          sector: data.sector || data.industrySector || data.industryName || 'General Industry',
-          department: data.department || data.roleCategory || data.category || 'General',
-          departments: data.departments || [data.department || data.roleCategory || data.category || 'General'],
-          roleCategory: data.roleCategory || data.category || data.department || 'General',
-          location: data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || data.state || 'Nashik, Maharashtra'),
-          city: data.city || data.location || 'Nashik',
-          genderRequirement: data.genderRequirement || data.gender || data.genderPreference || 'Any',
-          gender: data.gender || data.genderRequirement || 'Any',
-          employmentType: data.employmentType || data.jobType || 'Full-Time',
-          salary: data.salary || data.salaryRange || '',
-          minSalary: data.minSalary,
-          maxSalary: data.maxSalary,
-          minExperience: data.minExperience,
-          maxExperience: data.maxExperience,
-          experience: data.experience || (data.minExperience ? `${data.minExperience || 0} - ${data.maxExperience || 2} Years` : 'Freshers & Experienced'),
-          qualification: data.qualification || data.education || data.qualifications || 'Diploma / Graduate',
-          education: data.education || data.qualification || data.qualifications || 'Diploma / Graduate',
-          skills: data.skills || [],
-          deadline: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDates || data.interviewDeadline || data.endDate || '',
-          deadlineDate: data.deadlineDate || data.deadline || data.applyDeadline || data.interviewDates || data.interviewDeadline || data.endDate || '',
-          accessCode,
-          status: data.status || 'Active',
-          createdBy: data.createdBy,
-          createdAt: data.createdAt,
-          isMock: Boolean(data.isMock),
-        };
-      });
-      mergeAndSetJobs();
-    }, (error) => {
-      console.warn('Jobs collection fetch note in ActiveJobs:', error);
-    });
+    let active = true;
+    const loadActiveJobs = async () => {
+      try {
+        const cachedRaw = sessionStorage.getItem(ACTIVE_JOBS_CACHE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (cached?.ts && Date.now() - cached.ts < ACTIVE_JOBS_CACHE_TTL && Array.isArray(cached.items)) {
+            if (active) {
+              setJobs(cached.items);
+              setLoading(false);
+            }
+            return;
+          }
+        }
+      } catch {}
+
+      try {
+        const [interviewsSnap, jobsSnap] = await Promise.all([
+          getDocs(query(collection(db, 'interviews'), limit(80))).catch(() => null),
+          getDocs(query(collection(db, 'jobs'), limit(80))).catch(() => null),
+        ]);
+        interviewsList = interviewsSnap ? interviewsSnap.docs.map(mapActiveJobDoc) : [];
+        jobsList = jobsSnap ? jobsSnap.docs.map(mapActiveJobDoc) : [];
+        if (active) {
+          mergeAndSetJobs();
+          try {
+            const combined = [...interviewsList, ...jobsList];
+            if (combined.length > 0) {
+              sessionStorage.setItem(ACTIVE_JOBS_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: combined }));
+            }
+          } catch {}
+        }
+      } catch (error) {
+        console.error('Error fetching active jobs:', error);
+        if (active) setLoading(false);
+      }
+    };
+
+    loadActiveJobs();
 
     return () => {
-      unsubInterviews();
-      unsubJobs();
+      active = false;
     };
   }, []);
 

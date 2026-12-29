@@ -10,6 +10,7 @@ import {
   FileText,
   MessageSquare,
   Receipt,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
@@ -21,6 +22,8 @@ import {
 } from '../services/enrollmentService';
 
 const CANDIDATES_PER_PAGE = 10;
+const DOCS_CACHE_KEY = 'srk_candidates_pool_cache_v1';
+const DOCS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface CandidateDocRecord {
   id: string;
@@ -57,10 +60,26 @@ const CandidateDocuments: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    const loadCandidates = async () => {
+    const loadCandidates = async (forceRefresh = false) => {
+      if (!forceRefresh) {
+        try {
+          const cachedRaw = sessionStorage.getItem(DOCS_CACHE_KEY);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw);
+            if (cached?.ts && Date.now() - cached.ts < DOCS_CACHE_TTL_MS && Array.isArray(cached.items)) {
+              setCandidates(cached.items);
+              setLoading(false);
+              return;
+            }
+          }
+        } catch {
+          // ignore cache parse errors
+        }
+      }
+
       setLoading(true);
       try {
-        const snap = await getDocs(query(collection(db, 'resumeDumpCandidates'), limit(300)));
+        const snap = await getDocs(query(collection(db, 'resumeDumpCandidates'), limit(150)));
         const rawList: CandidateDocRecord[] = snap.docs.map((d) => {
           const data = d.data() || {};
           const prof = data.profile && typeof data.profile === 'object' ? data.profile : {};
@@ -87,6 +106,15 @@ const CandidateDocuments: React.FC = () => {
           return tb - ta;
         });
 
+        try {
+          sessionStorage.setItem(
+            DOCS_CACHE_KEY,
+            JSON.stringify({ ts: Date.now(), items: deduped })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+
         if (active) setCandidates(deduped);
       } catch (err) {
         console.error('Error loading candidate documents:', err);
@@ -100,6 +128,46 @@ const CandidateDocuments: React.FC = () => {
       active = false;
     };
   }, []);
+
+  const handleManualRefresh = async () => {
+    try {
+      sessionStorage.removeItem(DOCS_CACHE_KEY);
+    } catch {
+      // ignore
+    }
+    setLoading(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'resumeDumpCandidates'), limit(150)));
+      const rawList: CandidateDocRecord[] = snap.docs.map((d) => {
+        const data = d.data() || {};
+        const prof = data.profile && typeof data.profile === 'object' ? data.profile : {};
+        return {
+          ...prof,
+          ...data,
+          id: d.id,
+          name: data.name || prof.name || 'Candidate',
+          email: data.email || prof.email || '',
+          phone: data.phone || prof.phone || data.whatsappNo || prof.whatsappNo || '',
+        };
+      });
+      const deduped = dedupeCandidatesByIdentity(rawList as any) as CandidateDocRecord[];
+      deduped.sort((a, b) => {
+        const ta = a.createdAt?.toMillis?.() || (a.createdAtIso ? new Date(a.createdAtIso).getTime() : 0) || 0;
+        const tb = b.createdAt?.toMillis?.() || (b.createdAtIso ? new Date(b.createdAtIso).getTime() : 0) || 0;
+        return tb - ta;
+      });
+      try {
+        sessionStorage.setItem(DOCS_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: deduped }));
+      } catch {
+        // ignore
+      }
+      setCandidates(deduped);
+    } catch (err) {
+      console.error('Error refreshing candidate documents:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const filteredCandidates = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -225,6 +293,17 @@ const CandidateDocuments: React.FC = () => {
                 Pending ({Math.max(0, candidates.length - signedCount)})
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={loading}
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3 text-xs font-semibold text-[#111215] hover:bg-[#F8F9F5] disabled:opacity-50 cursor-pointer shadow-xs"
+              title="Refresh documents from database"
+            >
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </button>
           </div>
         </div>
       </section>
@@ -237,7 +316,8 @@ const CandidateDocuments: React.FC = () => {
               <thead>
                 <tr className="border-b border-[#E4E7DC] bg-[#F8F9F5] text-[10px] font-bold uppercase tracking-wider text-[#73766C]">
                   <th className="px-4 py-3">#</th>
-                  <th className="px-4 py-3">Candidate &amp; Enrollment ID</th>
+                  <th className="px-4 py-3">Candidate</th>
+                  <th className="px-4 py-3">Enrollment ID</th>
                   <th className="px-4 py-3">Phone &amp; Email</th>
                   <th className="px-4 py-3">Registration Fee</th>
                   <th className="px-4 py-3">Fee Receipt</th>
@@ -247,13 +327,13 @@ const CandidateDocuments: React.FC = () => {
               <tbody className="divide-y divide-[#E4E7DC] text-xs">
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-[#73766C]">
+                    <td colSpan={7} className="px-4 py-12 text-center text-[#73766C]">
                       Loading candidate documents...
                     </td>
                   </tr>
                 ) : paginatedCandidates.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-[#73766C]">
+                    <td colSpan={7} className="px-4 py-12 text-center text-[#73766C]">
                       No candidates found matching your filter.
                     </td>
                   </tr>
@@ -275,18 +355,16 @@ const CandidateDocuments: React.FC = () => {
                           {rowNumber}
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-bold text-[#111215]">{candidate.name}</span>
-                            {candidate.enrollmentNumber && (
-                              <span className="rounded-full bg-[#111215] text-[#D4F82C] px-2 py-0.5 font-mono text-[10px] font-bold">
-                                {candidate.enrollmentNumber}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-[#575A51] mt-0.5 truncate max-w-[260px]">
+                          <div className="font-bold text-[#111215]">{candidate.name}</div>
+                          <div className="text-[11px] text-[#575A51] mt-0.5 truncate max-w-[240px]">
                             {candidate.currentTitle || 'Candidate Profile'}
                             {candidate.location ? ` • ${candidate.location}` : ''}
                           </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="font-mono text-xs font-semibold text-[#111215]">
+                            {candidate.enrollmentNumber || '—'}
+                          </span>
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-medium text-[#111215]">{candPhone || '—'}</div>

@@ -58,6 +58,7 @@ import {
 } from '../services/resumeService';
 import { parseCandidateDocument, parseBulkCandidateTextInput } from '../services/candidateFileParser';
 import { logTeamActivity } from '../services/auditService';
+import { incrementAdminCounter } from '../services/adminCounterService';
 
 // Setup PDF.js worker to enable PDF parsing
 pdfjsLib.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
@@ -1072,6 +1073,9 @@ const CreateInterview: React.FC = () => {
         createdAt: serverTimestamp(),
         interviewMode,
       }, { merge: true });
+
+      // Update live admin job counter (1 write, saves full collection scans on Admin Dashboard)
+      incrementAdminCounter('totalJobs', 1);
 
       // Log audit trail event
       logTeamActivity(
