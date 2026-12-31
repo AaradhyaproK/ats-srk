@@ -247,10 +247,12 @@ const AdminDashboard: React.FC = () => {
       // Sidebar animation
       if (sidebarRef.current) {
         const navItems = sidebarRef.current.querySelectorAll('button');
-        gsap.fromTo(navItems,
-          { x: -30, opacity: 0 },
-          { x: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: "power2.out", delay: 0.2 }
-        );
+        if (navItems.length > 0) {
+          gsap.fromTo(navItems,
+            { x: -30, opacity: 0 },
+            { x: 0, opacity: 1, duration: 0.5, stagger: 0.08, ease: "power2.out", delay: 0.2 }
+          );
+        }
       }
     });
 
@@ -266,25 +268,31 @@ const AdminDashboard: React.FC = () => {
         // Animate stat cards
         if (statsRef.current) {
           const cards = statsRef.current.querySelectorAll('.stat-card');
-          gsap.fromTo(cards,
-            { y: 25, opacity: 0, scale: 0.95 },
-            { y: 0, opacity: 1, scale: 1, duration: 0.5, stagger: 0.1, ease: "power3.out" }
-          );
+          if (cards.length > 0) {
+            gsap.fromTo(cards,
+              { y: 25, opacity: 0, scale: 0.95 },
+              { y: 0, opacity: 1, scale: 1, duration: 0.5, stagger: 0.1, ease: "power3.out" }
+            );
+          }
         }
         // Animate all charts (including job bar chart)
         const allCharts = document.querySelectorAll('.chart-box');
-        gsap.fromTo(allCharts,
-          { y: 30, opacity: 0, scale: 0.98 },
-          { y: 0, opacity: 1, scale: 1, duration: 0.6, stagger: 0.15, ease: "power2.out", delay: 0.3 }
-        );
+        if (allCharts.length > 0) {
+          gsap.fromTo(allCharts,
+            { y: 30, opacity: 0, scale: 0.98 },
+            { y: 0, opacity: 1, scale: 1, duration: 0.6, stagger: 0.15, ease: "power2.out", delay: 0.3 }
+          );
+        }
       } else {
         // Animate tab content with small delay to allow DOM to render
         setTimeout(() => {
           const items = document.querySelectorAll('.animated-item');
-          gsap.fromTo(items,
-            { y: 20, opacity: 0 },
-            { y: 0, opacity: 1, duration: 0.4, stagger: 0.04, ease: "power2.out" }
-          );
+          if (items.length > 0) {
+            gsap.fromTo(items,
+              { y: 20, opacity: 0 },
+              { y: 0, opacity: 1, duration: 0.4, stagger: 0.04, ease: "power2.out" }
+            );
+          }
         }, 10);
       }
     });

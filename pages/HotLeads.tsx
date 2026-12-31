@@ -1597,91 +1597,116 @@ export default function HotLeads() {
       }
     };
 
-    const rows = targetLeads.map((lead, idx) => {
-      const matchInfo = leadMatchMap.get(lead.id);
-      const d = lead.candidateDetails || {};
-      const skillsVal = Array.isArray(d.skills)
-        ? d.skills.join(', ')
-        : typeof d.skills === 'string'
-          ? d.skills
+    try {
+      const safeCell = (v: unknown) => String(v ?? '').slice(0, 32000);
+
+      const rows = targetLeads.map((lead, idx) => {
+        const matchInfo = getLeadMatchResult(lead);
+        const d = lead.candidateDetails || {};
+        const skillsVal = Array.isArray(d.skills)
+          ? d.skills.join(', ')
+          : typeof d.skills === 'string'
+            ? d.skills
+            : '';
+        const prefLocs = Array.isArray(d.preferredLocations)
+          ? d.preferredLocations.join(', ')
           : '';
-      const prefLocs = Array.isArray(d.preferredLocations)
-        ? d.preferredLocations.join(', ')
-        : '';
 
-      return {
-        'Sr. No.': idx + 1,
-        'Candidate Name': lead.candidateName || '',
-        'Email': lead.candidateEmail || '',
-        'Phone': lead.candidatePhone || '',
-        'Job Code': lead.accessCode || '',
-        'Job Title': lead.jobTitle || '',
-        'Company': lead.companyName || '',
-        'ATS Stage': lead.status || 'Under Review',
-        'Source':
-          lead.candidateSource ||
-          lead.source ||
-          (lead.isExternalCandidate ? 'External Candidate Apply' : 'Quick Apply'),
-        'Applied Date': formatDateVal(lead.appliedAt),
-        'AI Match Score (%)': matchInfo?.score ?? lead.matchScore ?? '',
-        'Match Grade': matchInfo?.grade ?? lead.matchGrade ?? '',
-        'Experience': d.experience !== undefined && d.experience !== null ? String(d.experience) : '',
-        'Education': formatEdu(d.education),
-        'Location': d.location || '',
-        'Preferred Locations': prefLocs,
-        'Skills': skillsVal,
-        'Current Salary': d.currentSalary || '',
-        'Expected Salary': d.expectedSalary || '',
-        'Notice Period': d.noticePeriod || '',
-        'Summary': d.summary || '',
-        'Interview Date': lead.scheduledInterview?.date || '',
-        'Interview Time': lead.scheduledInterview?.time || '',
-        'Interview Mode': lead.scheduledInterview?.mode || '',
-        'Interview Location / Link':
-          lead.scheduledInterview?.location || lead.scheduledInterview?.link || '',
-        'Recruiter Notes / Reason':
-          (lead as any).rejectionReason || lead.recruiterNotes || '',
-      };
-    });
+        return {
+          'Sr. No.': idx + 1,
+          'Candidate Name': safeCell(lead.candidateName),
+          'Email': safeCell(lead.candidateEmail),
+          'Phone': safeCell(lead.candidatePhone),
+          'Job Code': safeCell(lead.accessCode),
+          'Job Title': safeCell(lead.jobTitle),
+          'Company': safeCell(lead.companyName),
+          'ATS Stage': safeCell(lead.status || 'Under Review'),
+          'Source': safeCell(
+            lead.candidateSource ||
+              lead.source ||
+              (lead.isExternalCandidate ? 'External Candidate Apply' : 'Quick Apply')
+          ),
+          'Applied Date': formatDateVal(lead.appliedAt),
+          'AI Match Score (%)': matchInfo?.overallScore ?? lead.matchScore ?? '',
+          'Match Grade': safeCell(matchInfo?.tier ?? lead.matchGrade ?? ''),
+          'Experience': d.experience !== undefined && d.experience !== null ? safeCell(d.experience) : '',
+          'Education': safeCell(formatEdu(d.education)),
+          'Location': safeCell(d.location),
+          'Preferred Locations': safeCell(prefLocs),
+          'Skills': safeCell(skillsVal),
+          'Current Salary': safeCell(d.currentSalary),
+          'Expected Salary': safeCell(d.expectedSalary),
+          'Notice Period': safeCell(d.noticePeriod),
+          'Summary': safeCell(d.summary),
+          'Interview Date': safeCell(lead.scheduledInterview?.date),
+          'Interview Time': safeCell(lead.scheduledInterview?.time),
+          'Interview Mode': safeCell(lead.scheduledInterview?.mode),
+          'Interview Location / Link': safeCell(
+            lead.scheduledInterview?.location || lead.scheduledInterview?.link
+          ),
+          'Recruiter Notes / Reason': safeCell(
+            (lead as any).rejectionReason || lead.recruiterNotes
+          ),
+        };
+      });
 
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    worksheet['!cols'] = [
-      { wch: 8 },
-      { wch: 24 },
-      { wch: 28 },
-      { wch: 16 },
-      { wch: 12 },
-      { wch: 26 },
-      { wch: 20 },
-      { wch: 18 },
-      { wch: 20 },
-      { wch: 14 },
-      { wch: 16 },
-      { wch: 15 },
-      { wch: 12 },
-      { wch: 26 },
-      { wch: 18 },
-      { wch: 22 },
-      { wch: 32 },
-      { wch: 16 },
-      { wch: 16 },
-      { wch: 14 },
-      { wch: 36 },
-      { wch: 14 },
-      { wch: 12 },
-      { wch: 14 },
-      { wch: 28 },
-      { wch: 30 },
-    ];
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Candidate Responses');
-    const safeJobSlug = (selectedJob?.title || 'Candidates')
-      .replace(/[^a-zA-Z0-9_-]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 32);
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(workbook, `${safeJobSlug || 'Candidates'}_Responses_${dateStamp}.xlsx`);
-    messageBox.showSuccess(`Exported ${rows.length} candidate${rows.length === 1 ? '' : 's'} to Excel (without resume).`);
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+      worksheet['!cols'] = [
+        { wch: 8 },
+        { wch: 24 },
+        { wch: 28 },
+        { wch: 16 },
+        { wch: 12 },
+        { wch: 26 },
+        { wch: 20 },
+        { wch: 18 },
+        { wch: 20 },
+        { wch: 14 },
+        { wch: 16 },
+        { wch: 15 },
+        { wch: 12 },
+        { wch: 26 },
+        { wch: 18 },
+        { wch: 22 },
+        { wch: 32 },
+        { wch: 16 },
+        { wch: 16 },
+        { wch: 14 },
+        { wch: 36 },
+        { wch: 14 },
+        { wch: 12 },
+        { wch: 14 },
+        { wch: 28 },
+        { wch: 30 },
+      ];
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Candidate Responses');
+      const activeJobObj = jobs.find((j) => j.id === selectedJobId);
+      const safeJobSlug = (activeJobObj?.title || targetLeads[0]?.jobTitle || 'Candidates')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 32);
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const fileName = `${safeJobSlug || 'Candidates'}_Responses_${dateStamp}.xlsx`;
+
+      const wbout = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+      const blob = new Blob([wbout], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      messageBox.showSuccess(`Exported ${rows.length} candidate${rows.length === 1 ? '' : 's'} to Excel (without resume).`);
+    } catch (err: any) {
+      console.error('Excel export failed:', err);
+      messageBox.showError(`Failed to export Excel: ${err?.message || 'Unknown error'}`);
+    }
   };
 
   const handleResetFilters = () => {

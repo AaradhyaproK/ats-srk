@@ -207,28 +207,54 @@ const AuthPage: React.FC = () => {
 
     let matchedUser: any = null;
 
-    // 1. Check user record by UID (users, then profiles fallback)
-    try {
-      const userDocSnap = await getDoc(doc(db, 'users', uid));
-      if (userDocSnap.exists()) {
-        matchedUser = userDocSnap.data();
-      }
-    } catch (err) {
-      console.warn('Could not read user doc by UID:', err);
-    }
-
-    if (!matchedUser) {
+    if (isSuperAdminEmail) {
       try {
         const profileSnap = await getDoc(doc(db, 'profiles', uid));
         if (profileSnap.exists()) {
           matchedUser = profileSnap.data();
         }
-      } catch (err) {
-        console.warn('Could not read profile doc by UID:', err);
-      }
+      } catch {}
+      return {
+        isAuthorized: true,
+        isAdmin: true,
+        userDoc: matchedUser || {
+          uid,
+          email: cleanEmail,
+          role: 'admin',
+          adminVerified: true,
+          accountStatus: 'active',
+        },
+      };
     }
 
-    // 2. If not found by UID, check by email (users, then profiles fallback)
+    // 1. Check user record by UID (profiles first, then users)
+    try {
+      const profileSnap = await getDoc(doc(db, 'profiles', uid));
+      if (profileSnap.exists()) {
+        matchedUser = profileSnap.data();
+      }
+    } catch {}
+
+    if (!matchedUser) {
+      try {
+        const userDocSnap = await getDoc(doc(db, 'users', uid));
+        if (userDocSnap.exists()) {
+          matchedUser = userDocSnap.data();
+        }
+      } catch {}
+    }
+
+    // 2. If not found by UID, check by email (profiles, then users)
+    if (!matchedUser && cleanEmail) {
+      try {
+        const pq = query(collection(db, 'profiles'), where('email', '==', cleanEmail));
+        const profileEmailSnap = await getDocs(pq);
+        if (!profileEmailSnap.empty) {
+          matchedUser = profileEmailSnap.docs[0].data();
+        }
+      } catch {}
+    }
+
     if (!matchedUser && cleanEmail) {
       try {
         const q = query(collection(db, 'users'), where('email', '==', cleanEmail));
@@ -247,21 +273,7 @@ const AuthPage: React.FC = () => {
             { merge: true }
           ).catch(() => null);
         }
-      } catch (err) {
-        console.warn('Could not query user by email:', err);
-      }
-    }
-
-    if (!matchedUser && cleanEmail) {
-      try {
-        const pq = query(collection(db, 'profiles'), where('email', '==', cleanEmail));
-        const profileEmailSnap = await getDocs(pq);
-        if (!profileEmailSnap.empty) {
-          matchedUser = profileEmailSnap.docs[0].data();
-        }
-      } catch (err) {
-        console.warn('Could not query profile by email:', err);
-      }
+      } catch {}
     }
 
     // 3. Super Admin always gets access
