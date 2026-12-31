@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
+import { getRecruiterDisplayEmail } from '../utils/recruiterPermissions';
 import { dedupeCandidatesByIdentity } from '../services/candidateIdentity';
 import {
   buildCandidateOnboardMessage,
@@ -190,8 +191,9 @@ const CandidateDocuments: React.FC = () => {
 
       if (planFilter !== 'all') {
         const planStr = String(c.enrollmentPlan || (c as any).profile?.enrollmentPlan || '').toLowerCase();
-        if (planFilter === '1yr' && !planStr.includes('1 year') && !planStr.includes('1yr')) return false;
-        if (planFilter === 'lifetime' && !planStr.includes('lifetime')) return false;
+        const isLifetime = planStr.includes('lifetime');
+        if (planFilter === '1yr' && isLifetime) return false;
+        if (planFilter === 'lifetime' && !isLifetime) return false;
       }
 
       if (!q) return true;
@@ -421,7 +423,34 @@ const CandidateDocuments: React.FC = () => {
                     const rowNumber = (currentPage - 1) * CANDIDATES_PER_PAGE + idx + 1;
                     const regAmount = candidate.registrationAmount || (candidate as any).profile?.registrationAmount;
                     const payMode = candidate.paymentMode || (candidate as any).profile?.paymentMode || 'Cash';
-                    const enrollPlan = (candidate as any).enrollmentPlan || (candidate as any).profile?.enrollmentPlan || '';
+                    const rawPlan = String((candidate as any).enrollmentPlan || (candidate as any).profile?.enrollmentPlan || '').trim();
+                    const isLifetimePlan = rawPlan.toLowerCase().includes('lifetime');
+                    const enrollPlan = rawPlan || '1 Year Enrollment';
+
+                    const enrollStartRaw =
+                      candidate.enrollmentSignedAtIso ||
+                      candidate.createdAtIso ||
+                      candidate.createdAt?.toDate?.()?.toISOString?.() ||
+                      candidate.createdAt;
+                    const enrollStartMs = enrollStartRaw ? new Date(enrollStartRaw).getTime() : NaN;
+                    const enrollEndDate = !isLifetimePlan && !isNaN(enrollStartMs)
+                      ? (() => {
+                          const d = new Date(enrollStartMs);
+                          d.setFullYear(d.getFullYear() + 1);
+                          return d;
+                        })()
+                      : null;
+                    const isOneYearExpired = Boolean(
+                      enrollEndDate && Date.now() >= enrollEndDate.getTime()
+                    );
+                    const formattedEndDate = enrollEndDate
+                      ? enrollEndDate.toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : '';
+
                     const signLink = candidate.signatureToken
                       ? `${window.location.origin}/enrollment-sign/${candidate.signatureToken}`
                       : '';
@@ -430,19 +459,35 @@ const CandidateDocuments: React.FC = () => {
                     const waPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
 
                     return (
-                      <tr key={candidate.id} className="hover:bg-[#F8F9F5]/70 transition-colors">
+                      <tr
+                        key={candidate.id}
+                        className={`transition-colors ${
+                          isOneYearExpired
+                            ? 'bg-red-50/50 hover:bg-red-50/80'
+                            : 'hover:bg-[#F8F9F5]/70'
+                        }`}
+                      >
                         <td className="px-4 py-3 font-mono text-[11px] text-[#73766C]">
                           {rowNumber}
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-bold text-[#111215]">{candidate.name}</div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className={`font-bold ${isOneYearExpired ? 'text-red-700' : 'text-[#111215]'}`}>
+                              {candidate.name}
+                            </span>
+                            {isOneYearExpired && (
+                              <span className="rounded-full bg-red-100 border border-red-300 px-2 py-0.5 text-[10px] font-bold text-red-700">
+                                1 Yr Expired
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-[#575A51] mt-0.5 truncate max-w-[240px]">
                             {candidate.currentTitle || 'Candidate Profile'}
                             {candidate.location ? ` • ${candidate.location}` : ''}
                           </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          <span className="font-mono text-xs font-semibold text-[#111215]">
+                          <span className={`font-mono text-xs font-semibold ${isOneYearExpired ? 'text-red-700' : 'text-[#111215]'}`}>
                             {candidate.enrollmentNumber || '—'}
                           </span>
                         </td>
@@ -459,18 +504,31 @@ const CandidateDocuments: React.FC = () => {
                               <span className="rounded-full bg-[#F8F9F5] border border-[#E4E7DC] px-2 py-0.5 text-[10px] font-semibold text-[#575A51]">
                                 {payMode}
                               </span>
-                              {enrollPlan && (
-                                <span className="rounded-full bg-[#111215] text-[#D4F82C] px-2 py-0.5 text-[10px] font-semibold">
-                                  {enrollPlan}
-                                </span>
-                              )}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  isOneYearExpired
+                                    ? 'bg-red-600 text-white'
+                                    : 'bg-[#111215] text-[#D4F82C]'
+                                }`}
+                              >
+                                {isOneYearExpired ? `${enrollPlan} • Expired` : enrollPlan}
+                              </span>
                             </div>
-                          ) : enrollPlan ? (
-                            <span className="rounded-full bg-[#111215] text-[#D4F82C] px-2 py-0.5 text-[10px] font-semibold">
-                              {enrollPlan}
-                            </span>
                           ) : (
-                            <span className="text-[#73766C]">—</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                isOneYearExpired
+                                  ? 'bg-red-600 text-white'
+                                  : 'bg-[#111215] text-[#D4F82C]'
+                              }`}
+                            >
+                              {isOneYearExpired ? `${enrollPlan} • Expired` : enrollPlan}
+                            </span>
+                          )}
+                          {formattedEndDate && (
+                            <div className={`text-[10px] font-semibold mt-1 ${isOneYearExpired ? 'text-red-600' : 'text-[#575A51]'}`}>
+                              {isOneYearExpired ? `Ended: ${formattedEndDate}` : `Ends: ${formattedEndDate}`}
+                            </div>
                           )}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
@@ -550,6 +608,7 @@ const CandidateDocuments: React.FC = () => {
                                         phone: candPhone,
                                         enrollmentNumber: candidate.enrollmentNumber,
                                         signatureLink: signLink,
+                                        contactEmail: getRecruiterDisplayEmail(userProfile, user?.email),
                                       });
                                       window.open(
                                         waPhone

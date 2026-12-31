@@ -33,6 +33,7 @@ import {
   Wand2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { getRecruiterDisplayEmail } from '../utils/recruiterPermissions';
 import { useMessageBox } from '../components/MessageBox';
 import {
   parseResumeFileLocally,
@@ -937,6 +938,7 @@ export const AddCandidate: React.FC = () => {
                         phone: lastSavedCandidate.phone,
                         enrollmentNumber: lastSavedCandidate.enrollmentNumber,
                         signatureLink: lastSavedCandidate.signatureLink,
+                        contactEmail: getRecruiterDisplayEmail(userProfile, user?.email),
                       });
                       const url = waPhone
                         ? `https://web.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(msg)}`
@@ -957,6 +959,7 @@ export const AddCandidate: React.FC = () => {
                         phone: lastSavedCandidate.phone,
                         enrollmentNumber: lastSavedCandidate.enrollmentNumber,
                         signatureLink: lastSavedCandidate.signatureLink,
+                        contactEmail: getRecruiterDisplayEmail(userProfile, user?.email),
                       });
                       navigator.clipboard.writeText(msg);
                       setCopiedSignatureLink(true);

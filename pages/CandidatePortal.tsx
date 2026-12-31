@@ -337,6 +337,23 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
   // Resume state
   const [previewResumeModalUrl, setPreviewResumeModalUrl] = useState<string | null>(null);
+  const [isAvatarMenuOpen, setIsAvatarMenuOpen] = useState(false);
+  const avatarMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isAvatarMenuOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (avatarMenuRef.current && !avatarMenuRef.current.contains(e.target as Node)) {
+        setIsAvatarMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [isAvatarMenuOpen]);
   const [isUploadingResume, setIsUploadingResume] = useState(false);
   const [resumeUploadError, setResumeUploadError] = useState<string | null>(null);
   const [resumeUploadSuccess, setResumeUploadSuccess] = useState<string | null>(null);
@@ -4027,48 +4044,74 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     if (!previewResumeModalUrl) return null;
 
     const candName = candidate?.resumeOriginalName || autofetchedCandidate?.resumeName || 'Candidate Resume Preview';
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth < 768;
+    const lowerUrl = previewResumeModalUrl.toLowerCase();
+    const isOfficeDoc = lowerUrl.includes('.doc') || lowerUrl.includes('.docx');
+    const isPdf = lowerUrl.includes('.pdf') || !isOfficeDoc;
+    const embedSrc = isOfficeDoc
+      ? `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(previewResumeModalUrl)}`
+      : isMobileViewport && isPdf
+        ? `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(previewResumeModalUrl)}`
+        : previewResumeModalUrl;
 
     return (
-      <div className="fixed inset-0 z-[130] flex items-center justify-center p-2 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in">
-        <div className={`relative w-full max-w-5xl h-[92vh] rounded-2xl flex flex-col overflow-hidden shadow-2xl border ${isDark ? 'bg-[#121218] border-white/10' : 'bg-white border-slate-200'
+      <div className="fixed inset-0 z-[130] flex items-center justify-center p-0 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in">
+        <div className={`relative w-full max-w-5xl h-[100dvh] sm:h-[92vh] rounded-none sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl border-0 sm:border ${isDark ? 'bg-[#121218] border-white/10' : 'bg-white border-slate-200'
           }`}>
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-white/10 shrink-0">
-            <div className="flex items-center gap-2">
-              <FileText size={18} className="text-emerald-500" />
-              <span className="text-sm font-bold truncate max-w-xs sm:max-w-md">
+          <div className="flex items-center justify-between gap-2 px-3 sm:px-5 py-3 border-b border-slate-200 dark:border-white/10 shrink-0 bg-white dark:bg-[#121218]">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setPreviewResumeModalUrl(null)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border shrink-0 cursor-pointer transition-colors ${isDark ? 'border-white/15 bg-white/5 text-white hover:bg-white/10' : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                  }`}
+              >
+                <ArrowLeft size={14} />
+                <span>Back</span>
+              </button>
+              <FileText size={16} className="text-emerald-500 shrink-0 hidden sm:block" />
+              <span className="text-xs sm:text-sm font-bold truncate min-w-0">
                 {candName}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <a
+                href={previewResumeModalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1 transition-colors ${isDark ? 'border-white/10 hover:bg-white/5 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+                  }`}
+                title="Open in browser"
+              >
+                <ExternalLink size={13} />
+                <span className="hidden sm:inline">Open</span>
+              </a>
               <a
                 href={previewResumeModalUrl}
                 download
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`p-2 sm:px-3 sm:py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${isDark ? 'border-white/10 hover:bg-white/5 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1 transition-colors ${isDark ? 'border-white/10 hover:bg-white/5 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
                   }`}
                 title="Download File"
               >
-                <Download size={14} />
+                <Download size={13} />
                 <span className="hidden sm:inline">Download</span>
               </a>
               <button
                 type="button"
                 onClick={() => setPreviewResumeModalUrl(null)}
-                className={`p-2 rounded-xl transition-colors cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-black hover:bg-slate-100'
+                className={`p-1.5 sm:p-2 rounded-xl transition-colors cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-black hover:bg-slate-100'
                   }`}
+                aria-label="Close resume preview"
               >
                 <X size={18} />
               </button>
             </div>
           </div>
-          <div className="flex-1 w-full bg-slate-900/60 relative">
+          <div className="flex-1 w-full bg-slate-100 dark:bg-slate-900/60 relative overflow-auto">
             <iframe
-              src={
-                previewResumeModalUrl.toLowerCase().includes('.doc')
-                  ? `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(previewResumeModalUrl)}`
-                  : previewResumeModalUrl
-              }
+              src={embedSrc}
               className="w-full h-full border-0"
               title="Resume Fullscreen Viewer"
             />
@@ -4630,7 +4673,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
     const urlParams = new URLSearchParams(location.search || hashPart || window.location.search);
 
     return (
-      <div className="min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] flex flex-col justify-between selection:bg-[#D4F82C] selection:text-[#111215] relative overflow-hidden transition-colors duration-300 font-sans">
+      <div className="min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] flex flex-col justify-between selection:bg-[#D4F82C] selection:text-[#111215] relative overflow-x-clip transition-colors duration-300 font-sans">
         {/* ── Background Organic Glow Curve (Landing Page Signature) ── */}
         <div className="absolute inset-0 pointer-events-none overflow-hidden select-none z-0 opacity-40 dark:opacity-20">
           <svg
@@ -5572,7 +5615,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         onClick={() => setUseLegacyLogin(true)}
                         className="text-xs font-semibold text-[#575A51] dark:text-neutral-400 hover:text-[#111215] dark:hover:text-white transition-colors cursor-pointer"
                       >
-                        Prefer password or Google sign-in? Switch to Standard Login →
+                        Already registered? Sign in with Email / Enrollment No. →
                       </button>
                     </div>
                   </div>
@@ -5628,61 +5671,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         </div>
                       </div>
                     )}
-
-                    {/* ── Continue with Google or GitHub ── */}
-                    <div className="mb-4">
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={handleGoogleSignIn}
-                          disabled={authLoading}
-                          className="w-full h-11 sm:h-12 rounded-2xl bg-white dark:bg-[#1D1F24] hover:bg-[#F0F2EB] dark:hover:bg-[#252830] text-[#111215] dark:text-white border border-[#E4E7DC] dark:border-white/10 font-bold text-xs sm:text-sm shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 sm:gap-2.5 group cursor-pointer disabled:opacity-50"
-                        >
-                          <svg className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" viewBox="0 0 24 24">
-                            <path
-                              fill="#4285F4"
-                              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                            />
-                            <path
-                              fill="#34A853"
-                              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                            />
-                            <path
-                              fill="#FBBC05"
-                              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                            />
-                            <path
-                              fill="#EA4335"
-                              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                            />
-                          </svg>
-                          <span>Google</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleGithubSignIn}
-                          disabled={authLoading}
-                          className="w-full h-11 sm:h-12 rounded-2xl bg-white dark:bg-[#1D1F24] hover:bg-[#F0F2EB] dark:hover:bg-[#252830] text-[#111215] dark:text-white border border-[#E4E7DC] dark:border-white/10 font-bold text-xs sm:text-sm shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 sm:gap-2.5 group cursor-pointer disabled:opacity-50"
-                        >
-                          <svg className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 fill-current" viewBox="0 0 24 24">
-                            <path
-                              fillRule="evenodd"
-                              clipRule="evenodd"
-                              d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-                            />
-                          </svg>
-                          <span>GitHub</span>
-                        </button>
-                      </div>
-
-                      <div className="relative my-4 flex items-center justify-center">
-                        <div className="border-t border-[#E4E7DC] dark:border-white/10 w-full" />
-                        <span className="bg-white dark:bg-[#15161A] px-3 text-[10px] font-bold uppercase tracking-wider text-[#73766C] dark:text-neutral-400 absolute">
-                          or sign in with credentials
-                        </span>
-                      </div>
-                    </div>
 
                     {/* Form */}
                     <form onSubmit={handleLogin} className="space-y-4">
@@ -5778,24 +5766,6 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                         {!authLoading && <ArrowRight size={17} className="group-hover:translate-x-0.5 transition-transform" />}
                       </button>
                     </form>
-
-                    {/* ── Sign Up Option ── */}
-                    <div className="mt-5 pt-4 border-t border-[#E4E7DC] dark:border-white/10 text-center text-xs text-[#575A51] dark:text-neutral-400">
-                      Don't have an account?{' '}
-                      <Link
-                        to="/upload-resume"
-                        className="font-bold text-[#111215] dark:text-[#D4F82C] underline hover:no-underline ml-1"
-                      >
-                        Sign Up
-                      </Link>
-                    </div>
-
-                    <div className="mt-2.5 text-center text-xs text-[#73766C] dark:text-neutral-400">
-                      Are you a Recruiter or Employer?{' '}
-                      <Link to="/auth" className="font-bold text-[#111215] dark:text-white hover:underline cursor-pointer ml-1">
-                        Recruiter Sign In →
-                      </Link>
-                    </div>
                   </div>
                 )}
 
@@ -5839,7 +5809,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
   // ==========================================
 
   return (
-    <div className="min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] flex flex-col font-sans selection:bg-[#D4F82C] selection:text-[#111215] transition-colors duration-300 relative">
+    <div className="min-h-[100dvh] bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] flex flex-col font-sans selection:bg-[#D4F82C] selection:text-[#111215] transition-colors duration-300 relative overflow-x-clip touch-pan-y">
       {/* ── Top Header Bar (Normal Light/Dark Unified ATS Header) ── */}
       <header className="sticky top-0 z-40 border-b border-[#E4E7DC] dark:border-white/10 bg-white/95 dark:bg-[#15161A]/95 text-[#111215] dark:text-[#F8F9F5] backdrop-blur-xl h-14 transition-colors">
         <div className="w-full h-full px-3 sm:px-4 lg:px-6 flex items-center justify-between relative">
@@ -5875,11 +5845,26 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
             </span>
           </div>
 
-          {/* Right Actions: Profile with Rounded Avatar */}
+          {/* Right Actions: Profile with Rounded Avatar & Mobile Sign Out */}
           <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="md:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-[#E4E7DC] dark:border-white/10 bg-[#F8F9F5] dark:bg-white/5 text-[11px] font-bold text-[#575A51] dark:text-neutral-300 active:scale-95 transition-transform cursor-pointer"
+              title="Sign Out"
+            >
+              <LogOut size={12} />
+              <span>Exit</span>
+            </button>
             {/* Profile with Rounded Avatar & Interactive Popover */}
-            <div className="relative group/avatar">
-              <div className="flex items-center gap-2.5 cursor-pointer border-l border-[#E4E7DC] dark:border-white/10 pl-3 py-1">
+            <div ref={avatarMenuRef} className="relative group/avatar">
+              <button
+                type="button"
+                onClick={() => setIsAvatarMenuOpen((prev) => !prev)}
+                aria-expanded={isAvatarMenuOpen}
+                aria-label="Open profile menu"
+                className="flex items-center gap-2.5 cursor-pointer border-l border-[#E4E7DC] dark:border-white/10 pl-3 py-1 bg-transparent"
+              >
                 <div className="text-right hidden sm:block">
                   <p className="text-xs font-bold leading-none text-[#111215] dark:text-white truncate max-w-[140px]">
                     {candidateDisplayName}
@@ -5900,11 +5885,18 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   </div>
                   <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-[#8FB305] ring-2 ring-white dark:ring-[#15161A]" />
                 </div>
-                <ChevronDown size={13} className="text-[#73766C] group-hover/avatar:text-[#111215] dark:group-hover/avatar:text-white transition-transform group-hover/avatar:rotate-180" />
-              </div>
+                <ChevronDown size={13} className={`text-[#73766C] group-hover/avatar:text-[#111215] dark:group-hover/avatar:text-white transition-transform ${isAvatarMenuOpen ? 'rotate-180' : 'group-hover/avatar:rotate-180'}`} />
+              </button>
 
-              {/* Hover Dropdown Menu */}
-              <div className="absolute top-full right-0 mt-2 w-80 bg-white dark:bg-[#15161A] text-[#111215] dark:text-white rounded-2xl shadow-2xl border border-[#E4E7DC] dark:border-white/10 opacity-0 invisible group-hover/avatar:opacity-100 group-hover/avatar:visible transition-all duration-200 z-50 p-3.5 space-y-3">
+              {/* Tap / Hover Dropdown Menu */}
+              <div
+                onClick={() => setIsAvatarMenuOpen(false)}
+                className={`absolute top-full right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white dark:bg-[#15161A] text-[#111215] dark:text-white rounded-2xl shadow-2xl border border-[#E4E7DC] dark:border-white/10 transition-all duration-200 z-50 p-3.5 space-y-3 ${
+                  isAvatarMenuOpen
+                    ? 'opacity-100 visible translate-y-0'
+                    : 'opacity-0 invisible group-hover/avatar:opacity-100 group-hover/avatar:visible'
+                }`}
+              >
                 {/* Candidate Info Header */}
                 <div className="p-3 rounded-xl bg-[#F8F9F5] dark:bg-[#1F232B] border border-[#E4E7DC] dark:border-white/10 flex items-center gap-3">
                   <div className="size-10 rounded-full ring-2 ring-[#D4F82C] p-0.5 bg-[#111215] shrink-0">
@@ -6204,7 +6196,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
 
         {/* ── Main Content Column (Natural Page Scrolling without Trapped Containers) ── */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="w-full bg-[#F8F9F5] dark:bg-[#0D0E11] p-4 sm:p-6 lg:p-8 space-y-6 flex-grow">
+          <main className="w-full bg-[#F8F9F5] dark:bg-[#0D0E11] p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 md:pb-8 space-y-6 flex-grow">
             {/* Global Notifications */}
             {applySuccessMsg && (
               <div className="p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-between gap-3 shadow-sm animate-in fade-in">
@@ -9233,54 +9225,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
       )}
 
       {/* Fullscreen Resume Modal */}
-      {previewResumeModalUrl && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in">
-          <div className={`relative w-full max-w-5xl h-[92vh] rounded-2xl flex flex-col overflow-hidden shadow-2xl border ${isDark ? 'bg-[#121218] border-white/10' : 'bg-white border-slate-200'
-            }`}>
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-white/10 shrink-0">
-              <div className="flex items-center gap-2">
-                <FileText size={18} className="text-emerald-500" />
-                <span className="text-sm font-bold truncate max-w-xs sm:max-w-md">
-                  {candidate?.resumeOriginalName || 'Candidate Resume Preview'}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <a
-                  href={previewResumeModalUrl}
-                  download
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={`p-2 sm:px-3 sm:py-1.5 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition-colors ${isDark ? 'border-white/10 hover:bg-white/5 text-slate-200' : 'border-slate-200 hover:bg-slate-100 text-slate-700'
-                    }`}
-                  title="Download File"
-                >
-                  <Download size={14} />
-                  <span className="hidden sm:inline">Download</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setPreviewResumeModalUrl(null)}
-                  className={`p-2 rounded-xl transition-colors cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-white/10' : 'text-slate-600 hover:text-black hover:bg-slate-100'
-                    }`}
-                >
-                  <X size={18} />
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 w-full bg-slate-900/60 relative">
-              <iframe
-                src={
-                  previewResumeModalUrl.toLowerCase().includes('.doc')
-                    ? `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(previewResumeModalUrl)}`
-                    : previewResumeModalUrl
-                }
-                className="w-full h-full border-0"
-                title="Resume Fullscreen Viewer"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      {renderResumePreviewModal()}
 
       {/* On-Demand Registration Receipt PDF Modal (Generated from Database, No Cloudinary) */}
       {showReceiptModal && candidate && (() => {

@@ -120,3 +120,14 @@ export const getFirstAllowedRecruiterRoute = (
   );
   return match?.href || '/profile';
 };
+
+export const getRecruiterDisplayEmail = (
+  userProfile?: Partial<UserProfile> | null,
+  fallbackEmail?: string | null
+): string => {
+  return (
+    String(userProfile?.displayEmail || '').trim() ||
+    String(userProfile?.email || '').trim() ||
+    String(fallbackEmail || '').trim()
+  );
+};

@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { collection, getDocs, limit, query, addDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, limit, query, where, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import HireXLogo, { HireXMark } from '../components/HireXLogo';
 import { useMessageBox } from '../components/MessageBox';
@@ -248,10 +248,11 @@ const ActiveJobsPage: React.FC = () => {
 
       setJobs(deduplicated);
       setLoading(false);
+      return deduplicated;
     };
 
-    const ACTIVE_JOBS_CACHE_KEY = 'srk_public_active_jobs_cache_v1';
-    const ACTIVE_JOBS_CACHE_TTL = 5 * 60 * 1000;
+    const ACTIVE_JOBS_CACHE_KEY = 'srk_public_active_jobs_cache_v2';
+    const ACTIVE_JOBS_CACHE_TTL = 15 * 60 * 1000; // 15 min cross-tab cache for minimal Firebase reads
 
     const mapActiveJobDoc = (docSnap: any) => {
       const data = docSnap.data();
@@ -282,7 +283,10 @@ const ActiveJobsPage: React.FC = () => {
         department: data.department || data.roleCategory || data.category || 'General',
         departments: data.departments || [data.department || data.roleCategory || data.category || 'General'],
         roleCategory: data.roleCategory || data.category || data.department || 'General',
-        location: data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || data.state || 'Nashik, Maharashtra'),
+        location: data.locationArea
+          ? `${data.locationArea}, ${data.location || data.city || 'Nashik, Maharashtra'}`
+          : (data.location || (data.city && data.state ? `${data.city}, ${data.state}` : data.city || data.state || 'Nashik, Maharashtra')),
+        locationArea: data.locationArea || '',
         city: data.city || data.location || 'Nashik',
         genderRequirement: data.genderRequirement || data.gender || data.genderPreference || 'Any',
         gender: data.gender || data.genderRequirement || 'Any',
@@ -309,7 +313,7 @@ const ActiveJobsPage: React.FC = () => {
     let active = true;
     const loadActiveJobs = async () => {
       try {
-        const cachedRaw = sessionStorage.getItem(ACTIVE_JOBS_CACHE_KEY);
+        const cachedRaw = localStorage.getItem(ACTIVE_JOBS_CACHE_KEY);
         if (cachedRaw) {
           const cached = JSON.parse(cachedRaw);
           if (cached?.ts && Date.now() - cached.ts < ACTIVE_JOBS_CACHE_TTL && Array.isArray(cached.items)) {
@@ -323,18 +327,33 @@ const ActiveJobsPage: React.FC = () => {
       } catch {}
 
       try {
-        const [interviewsSnap, jobsSnap] = await Promise.all([
-          getDocs(query(collection(db, 'interviews'), limit(80))).catch(() => null),
-          getDocs(query(collection(db, 'jobs'), limit(80))).catch(() => null),
-        ]);
-        interviewsList = interviewsSnap ? interviewsSnap.docs.map(mapActiveJobDoc) : [];
+        // Query active jobs only (single collection, capped at 50) to minimize Firebase reads
+        let jobsSnap = await getDocs(
+          query(collection(db, 'jobs'), where('status', '==', 'Active'), limit(50))
+        ).catch(() => null);
+
+        if (!jobsSnap || jobsSnap.empty) {
+          jobsSnap = await getDocs(query(collection(db, 'jobs'), limit(50))).catch(() => null);
+        }
+
         jobsList = jobsSnap ? jobsSnap.docs.map(mapActiveJobDoc) : [];
+
+        // Only fallback to interviews collection if jobs collection yielded no documents
+        if (jobsList.length === 0) {
+          const interviewsSnap = await getDocs(
+            query(collection(db, 'interviews'), where('status', '==', 'Active'), limit(50))
+          ).catch(() => null);
+          interviewsList = interviewsSnap ? interviewsSnap.docs.map(mapActiveJobDoc) : [];
+        }
+
         if (active) {
-          mergeAndSetJobs();
+          const deduplicated = mergeAndSetJobs();
           try {
-            const combined = [...interviewsList, ...jobsList];
-            if (combined.length > 0) {
-              sessionStorage.setItem(ACTIVE_JOBS_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: combined }));
+            if (deduplicated.length > 0) {
+              localStorage.setItem(
+                ACTIVE_JOBS_CACHE_KEY,
+                JSON.stringify({ ts: Date.now(), items: deduplicated })
+              );
             }
           } catch {}
         }
@@ -484,27 +503,12 @@ const ActiveJobsPage: React.FC = () => {
             </span>
           </nav>
 
-          {/* Right Action Buttons: Candidate Login, Recruiter Login & Upload Resume */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center shrink-0">
             <Link
               to="/candidate"
-              className="inline-flex h-9.5 items-center gap-1.5 px-3.5 sm:px-4 rounded-full border border-[#E4E7DC] bg-white hover:bg-slate-50 text-[#111215] text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9.5 items-center gap-1.5 px-4 sm:px-5 rounded-full bg-[#111215] hover:bg-black text-white text-xs font-bold transition-all shadow-xs cursor-pointer whitespace-nowrap"
             >
-              <span>Candidate Login</span>
-            </Link>
-            <Link
-              to="/auth"
-              className="inline-flex h-9.5 items-center gap-1.5 px-3.5 sm:px-4 rounded-full border border-[#8FB305]/40 bg-[#D4F82C]/25 hover:bg-[#D4F82C]/45 text-[#111215] text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
-            >
-              <span>Recruiter Login</span>
-            </Link>
-            <Link
-              to="/upload-resume"
-              className="hidden sm:inline-flex h-9.5 items-center gap-2 px-4 sm:px-5 rounded-full bg-[#111215] hover:bg-black text-white text-xs font-bold transition-all shadow-xs cursor-pointer group whitespace-nowrap"
-            >
-              <Upload size={13} className="text-[#D4F82C]" />
-              <span>Upload Resume</span>
-              <span className="text-[#D4F82C] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform">↗</span>
+              <span>Login</span>
             </Link>
           </div>
         </div>
@@ -522,31 +526,12 @@ const ActiveJobsPage: React.FC = () => {
           </div>
 
           <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-[#111215] leading-[1.1]">
-            Explore Active Roles &amp; AI Interviews
+            Explore Active Roles
           </h1>
 
           <p className="max-w-2xl mx-auto text-xs sm:text-sm md:text-base text-[#575A51] leading-relaxed">
-            Browse verified job postings across industry sectors. Filter by Department, Location, Experience, and Gender Requirements — or upload your CV for instant Claude 3.5 Sonnet matching.
+            Browse verified job postings across industry sectors. Filter by Department, Location, Experience, and Gender Requirements.
           </p>
-
-          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-            <Link
-              to="/upload-resume"
-              className="inline-flex h-11 items-center gap-2.5 px-6 rounded-full bg-[#111215] hover:bg-black text-white text-xs sm:text-sm font-bold transition-all shadow-md group cursor-pointer"
-            >
-              <Upload size={14} className="text-[#D4F82C]" />
-              <span>Upload Resume for Direct Match</span>
-              <span className="text-[#D4F82C] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform">↗</span>
-            </Link>
-            <button
-              type="button"
-              onClick={handleOpenContactModal}
-              className="inline-flex h-11 items-center gap-2 px-5 rounded-full bg-white hover:bg-slate-50 border border-[#E4E7DC] text-[#111215] text-xs sm:text-sm font-bold transition-all shadow-2xs cursor-pointer"
-            >
-              <MessageSquare size={14} className="text-[#8FB305]" />
-              <span>Contact Recruiting Desk</span>
-            </button>
-          </div>
 
           {/* Search & Filter Bar Container */}
           <div className="max-w-5xl mx-auto mt-8 p-4 sm:p-6 rounded-3xl bg-white border border-[#E4E7DC] shadow-sm space-y-3.5 text-left">
@@ -803,21 +788,6 @@ const ActiveJobsPage: React.FC = () => {
                           {job.industrySector || job.sector || 'General Sector'}
                         </span>
                       </div>
-
-                      {job.accessCode && (
-                        <div 
-                          onClick={(e) => handleCopyCode(e, job.accessCode!)}
-                          className="text-[10px] font-mono font-black px-2.5 py-0.5 rounded-md bg-[#111215] text-[#D4F82C] hover:bg-black border border-[#111215] flex items-center gap-1 cursor-pointer hover:scale-105 active:scale-95 transition-all shadow-2xs shrink-0"
-                          title="Click to copy Job Access Code"
-                        >
-                          <span>Code: {job.accessCode}</span>
-                          {copiedCode === job.accessCode ? (
-                            <Check size={11} className="text-[#D4F82C]" />
-                          ) : (
-                            <Copy size={10} className="text-[#D4F82C]/70" />
-                          )}
-                        </div>
-                      )}
                     </div>
 
                     {/* Role Title & Recruiter */}
@@ -1255,9 +1225,15 @@ const ActiveJobsPage: React.FC = () => {
 
           {/* Giant Typographic Wordmark */}
           <div className="py-4 border-t border-[#E4E7DC] select-none overflow-hidden">
-            <div className="text-[14vw] font-black tracking-tighter leading-none text-[#111215] flex items-center">
-              hireX<span className="text-[#8FB305]">↗</span>
-            </div>
+            <a
+              href="https://www.interviewxpert.in/book-demo"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="group text-[clamp(2.25rem,8.2vw,7.5rem)] font-black tracking-tighter leading-none text-[#111215] hover:opacity-90 transition-opacity inline-flex items-center cursor-pointer"
+              title="Book a demo on InterviewXpert"
+            >
+              InterviewXpert<span className="text-[#8FB305] group-hover:translate-x-1 group-hover:-translate-y-1 transition-transform">↗</span>
+            </a>
           </div>
 
           {/* Copyright Bar */}

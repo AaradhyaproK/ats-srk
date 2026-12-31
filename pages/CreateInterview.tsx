@@ -52,6 +52,7 @@ import { getRateLimitReachedMessage, isRateLimitReached } from '../services/rate
 import { getCandidateIdentityKeys, isCandidateIdentityInSet, dedupeCandidatesByIdentity } from '../services/candidateIdentity';
 
 import { sendInterviewInvitations } from '../services/brevoService';
+import { getRecruiterDisplayEmail } from '../utils/recruiterPermissions';
 import { sendBulkWhatsAppInvites } from '../services/waSenderService';
 import { grokGenerateJson } from '../services/grokService';
 import { parseJobDescriptionText, ParsedJdResult, compileCompanyProfile } from '../services/geminiService';
@@ -1139,7 +1140,8 @@ const CreateInterview: React.FC = () => {
               employmentType: (formData as any).employmentType,
               customFields,
               recruiterName: userProfile?.name || creatorInfo.name || (user as any)?.displayName || 'Recruiter',
-              recruiterPhone: (userProfile as any)?.phone || (userProfile as any)?.phoneNumber || (userProfile as any)?.contactNumber || (user as any)?.phoneNumber || ''
+              recruiterPhone: (userProfile as any)?.phone || (userProfile as any)?.phoneNumber || (userProfile as any)?.contactNumber || (user as any)?.phoneNumber || '',
+              recruiterEmail: getRecruiterDisplayEmail(userProfile, user?.email),
             }
           );
 
@@ -1186,6 +1188,7 @@ const CreateInterview: React.FC = () => {
               customFields,
               recruiterName: userProfile?.name || creatorInfo.name || (user as any)?.displayName || 'Recruiter',
               recruiterPhone: (userProfile as any)?.phone || (userProfile as any)?.phoneNumber || (userProfile as any)?.contactNumber || (user as any)?.phoneNumber || '',
+              recruiterEmail: getRecruiterDisplayEmail(userProfile, user?.email),
               whatsappSessionId: userProfile?.whatsappSessionId || '',
               whatsappSessionPasscode: userProfile?.whatsappSessionPasscode || ''
             }

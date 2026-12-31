@@ -1081,6 +1081,7 @@ export interface CandidateOnboardMessageParams {
   enrollmentNumber?: string;
   signatureLink?: string;
   loginUrl?: string;
+  contactEmail?: string;
 }
 
 /**
@@ -1094,6 +1095,7 @@ export const buildCandidateOnboardMessage = ({
   enrollmentNumber,
   signatureLink,
   loginUrl,
+  contactEmail,
 }: CandidateOnboardMessageParams): string => {
   const origin =
     typeof window !== 'undefined' && window.location?.origin
@@ -1124,6 +1126,7 @@ export const buildCandidateOnboardMessage = ({
     `Login Link: ${resolvedLoginUrl}`,
     `Login ID (Email or Register No): ${email ? `${email} OR ${enrollmentNumber || ''}` : enrollmentNumber || 'N/A'}`,
     `Password (Mobile No): ${displayPhone || 'Your registered 10-digit mobile number'}`,
+    ...(contactEmail ? ['', `For any help, contact: ${contactEmail}`] : []),
     '',
     'Thank you!'
   );

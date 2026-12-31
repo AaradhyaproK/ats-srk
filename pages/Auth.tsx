@@ -207,7 +207,7 @@ const AuthPage: React.FC = () => {
 
     let matchedUser: any = null;
 
-    // 1. Check user record by UID
+    // 1. Check user record by UID (users, then profiles fallback)
     try {
       const userDocSnap = await getDoc(doc(db, 'users', uid));
       if (userDocSnap.exists()) {
@@ -217,7 +217,18 @@ const AuthPage: React.FC = () => {
       console.warn('Could not read user doc by UID:', err);
     }
 
-    // 2. If not found by UID, check by email (in case created by admin with email/password)
+    if (!matchedUser) {
+      try {
+        const profileSnap = await getDoc(doc(db, 'profiles', uid));
+        if (profileSnap.exists()) {
+          matchedUser = profileSnap.data();
+        }
+      } catch (err) {
+        console.warn('Could not read profile doc by UID:', err);
+      }
+    }
+
+    // 2. If not found by UID, check by email (users, then profiles fallback)
     if (!matchedUser && cleanEmail) {
       try {
         const q = query(collection(db, 'users'), where('email', '==', cleanEmail));
@@ -238,6 +249,18 @@ const AuthPage: React.FC = () => {
         }
       } catch (err) {
         console.warn('Could not query user by email:', err);
+      }
+    }
+
+    if (!matchedUser && cleanEmail) {
+      try {
+        const pq = query(collection(db, 'profiles'), where('email', '==', cleanEmail));
+        const profileEmailSnap = await getDocs(pq);
+        if (!profileEmailSnap.empty) {
+          matchedUser = profileEmailSnap.docs[0].data();
+        }
+      } catch (err) {
+        console.warn('Could not query profile by email:', err);
       }
     }
 

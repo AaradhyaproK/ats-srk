@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
-import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
+import { isPrimaryRecruiter, getRecruiterDisplayEmail } from '../utils/recruiterPermissions';
 import { useMessageBox } from '../components/MessageBox';
 import { useFreeTrial } from '../hooks/useFreeTrial';
 import { useTheme } from '../context/ThemeContext';
@@ -377,7 +377,7 @@ export default function HotLeads() {
 
     const agencyName = userProfile?.company || (userProfile as any)?.agencyName || 'SNAB Talent Partners';
     const recruiterPhone = userProfile?.phone || (userProfile as any)?.whatsappNumber || '+91 9511779317';
-    const recruiterEmail = user?.email || '';
+    const recruiterEmail = getRecruiterDisplayEmail(userProfile, user?.email);
 
     // Listen to persistent shortlist document for this jobId
     const qShortlist = query(collection(db, 'clientShortlists'), where('jobId', '==', selectedJobId));
@@ -1182,7 +1182,7 @@ export default function HotLeads() {
           recruiterNotes: options?.recruiterNotes,
           recruiterName: userProfile?.name || userProfile?.fullname || (user as any)?.displayName || 'Recruiter',
           recruiterPhone: userProfile?.phone || '',
-          recruiterEmail: userProfile?.email || user?.email,
+          recruiterEmail: getRecruiterDisplayEmail(userProfile, user?.email),
           candidatePortalLink: `${window.location.origin}/candidate?job=${lead.jobId}${lead.candidateEmail ? `&email=${encodeURIComponent(lead.candidateEmail)}` : ''}`,
         });
         emailDispatched = emailRes.success;
@@ -1784,7 +1784,7 @@ export default function HotLeads() {
           deadline: lead.deadline,
           recruiterName: userProfile?.name || userProfile?.fullname || 'Recruiter',
           recruiterPhone: userProfile?.phone || '',
-          recruiterEmail: userProfile?.email || user?.email,
+          recruiterEmail: getRecruiterDisplayEmail(userProfile, user?.email),
           recruiterUid: userUid,
         }
       );

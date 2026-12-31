@@ -50,6 +50,7 @@ export interface Interview {
   export interface UserProfile {
     uid: string;
     email: string;
+    displayEmail?: string;
     role: 'candidate' | 'recruiter' | 'admin';
     openToApply?: boolean;
     name: string;

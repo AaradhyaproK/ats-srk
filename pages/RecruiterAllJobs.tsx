@@ -5,7 +5,7 @@ import { collection, query, onSnapshot, where, doc, updateDoc, deleteDoc, arrayU
 import { db } from '../services/firebase';
 
 import { useAuth } from '../context/AuthContext';
-import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
+import { isPrimaryRecruiter, getRecruiterDisplayEmail } from '../utils/recruiterPermissions';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMessageBox } from '../components/MessageBox';
 import { useFreeTrial } from '../hooks/useFreeTrial';
@@ -873,7 +873,8 @@ const RecruiterAllJobs: React.FC = () => {
           employmentType: (invitingJob as any).employmentType,
           customFields: (invitingJob as any).customFields,
           recruiterName: userProfile?.name || userProfile?.fullname || userProfile?.displayName || (user as any)?.displayName || 'Hiring Team',
-          recruiterPhone: userProfile?.phone || userProfile?.phoneNumber || userProfile?.contactNumber || (user as any)?.phoneNumber || '9762588623 / 8484888632'
+          recruiterPhone: userProfile?.phone || userProfile?.phoneNumber || userProfile?.contactNumber || (user as any)?.phoneNumber || '9762588623 / 8484888632',
+          recruiterEmail: getRecruiterDisplayEmail(userProfile, user?.email),
         }
       );
 
@@ -2509,7 +2510,7 @@ const RecruiterAllJobs: React.FC = () => {
           customFields: (invitingJob as any).customFields,
           recruiterName: userProfile?.name || userProfile?.fullname || userProfile?.displayName || user?.displayName || 'Hiring Team',
           recruiterPhone: userProfile?.phone || userProfile?.phoneNumber || userProfile?.contactNumber || user?.phoneNumber || '9762588623 / 8484888632',
-          recruiterEmail: userProfile?.email || user?.email || '',
+          recruiterEmail: getRecruiterDisplayEmail(userProfile, user?.email),
           whatsappSessionId: userProfile?.whatsappSessionId || '',
           whatsappSessionPasscode: userProfile?.whatsappSessionPasscode || ''
         },

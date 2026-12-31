@@ -43,6 +43,7 @@ const Profile: React.FC = () => {
   const [formData, setFormData] = useState({
     displayName: '',
     email: '',
+    displayEmail: '',
     phoneNumber: '',
     photoURL: '',
     whatsappSessionId: '',
@@ -78,6 +79,7 @@ const Profile: React.FC = () => {
           setFormData({
             displayName: profileInfo.displayName || userInfo.fullname || userInfo.displayName || '',
             email: userInfo.email || profileInfo.email || loggedInUser?.email || '',
+            displayEmail: profileInfo.displayEmail || userInfo.displayEmail || '',
             phoneNumber: profileInfo.phoneNumber || userInfo.phone || userInfo.phoneNumber || '',
             photoURL: profileInfo.photoURL || userInfo.profilePhotoURL || '',
             whatsappSessionId: profileInfo.whatsappSessionId || userInfo.whatsappSessionId || '',
@@ -110,6 +112,7 @@ const Profile: React.FC = () => {
       const updatedData = {
         displayName: formData.displayName.trim(),
         fullname: formData.displayName.trim(),
+        displayEmail: formData.displayEmail.trim(),
         phoneNumber: formData.phoneNumber.trim(),
         phone: formData.phoneNumber.trim(),
         whatsappSessionId: formData.whatsappSessionId.trim(),
@@ -350,6 +353,11 @@ const Profile: React.FC = () => {
             }`}>
               <Mail size={14} className="text-emerald-500" />
               <span>{formData.email || 'No email provided'}</span>
+              {formData.displayEmail.trim() && (
+                <span className="ml-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                  Display Mail: {formData.displayEmail.trim()}
+                </span>
+              )}
             </p>
             <div className="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-2">
               <span className={`px-3 py-1 rounded-xl text-[11px] font-bold border inline-flex items-center gap-1.5 ${
@@ -444,23 +452,50 @@ const Profile: React.FC = () => {
               </div>
             </div>
 
-            {/* Email (Readonly) */}
-            <div className="space-y-1.5">
-              <label className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
-                isDark ? 'text-slate-500' : 'text-slate-400'
-              }`}>
-                <Mail size={14} className="text-gray-400" />
-                Email Address (Account Reference)
-              </label>
-              <input
-                type="email"
-                readOnly
-                disabled
-                value={formData.email}
-                className={`w-full h-11 px-4 text-xs font-mono rounded-2xl border cursor-not-allowed ${
-                  isDark ? 'bg-white/[0.02] border-white/[0.08] text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-500'
-                }`}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              {/* Display Email (Editable for Messages & Invites) */}
+              <div className="space-y-1.5">
+                <label className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
+                  isDark ? 'text-slate-300' : 'text-slate-700'
+                }`}>
+                  <Mail size={14} className="text-emerald-500" />
+                  Display Email (For Messages &amp; Invites)
+                </label>
+                <input
+                  type="email"
+                  name="displayEmail"
+                  placeholder={formData.email || 'e.g. hr@srkmultiservices.com'}
+                  value={formData.displayEmail}
+                  onChange={handleChange}
+                  className={`w-full h-11 px-4 text-xs font-semibold rounded-2xl border outline-none transition-colors ${
+                    isDark
+                      ? 'bg-white/[0.03] border-white/[0.13] text-white focus:border-emerald-400'
+                      : 'bg-slate-50 border-slate-300 text-slate-900 focus:border-emerald-500'
+                  }`}
+                />
+                <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Shared in candidate messages, invites &amp; portals: <span className="font-semibold text-emerald-700">{formData.displayEmail.trim() || formData.email || 'Not set'}</span>
+                </p>
+              </div>
+
+              {/* Email (Readonly) */}
+              <div className="space-y-1.5">
+                <label className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
+                  isDark ? 'text-slate-500' : 'text-slate-400'
+                }`}>
+                  <Mail size={14} className="text-gray-400" />
+                  Login Email (Account Reference)
+                </label>
+                <input
+                  type="email"
+                  readOnly
+                  disabled
+                  value={formData.email}
+                  className={`w-full h-11 px-4 text-xs font-mono rounded-2xl border cursor-not-allowed ${
+                    isDark ? 'bg-white/[0.02] border-white/[0.08] text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-500'
+                  }`}
+                />
+              </div>
             </div>
 
             <div className="pt-2 flex justify-end">
