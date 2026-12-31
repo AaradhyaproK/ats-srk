@@ -56,12 +56,8 @@ import { useAuth } from '../context/AuthContext';
 
 type AuthMode = 'login' | 'signup' | 'reset';
 
-const AUTH_GUARD_KEY = 'srk_auth_guard_v1';
-
-
-
 const AuthPage: React.FC = () => {
-  const { user, userProfile, loading: authLoading, refreshProfile } = useAuth();
+  const { user, userProfile, loading: authLoading } = useAuth();
   const { isDark } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -87,14 +83,9 @@ const AuthPage: React.FC = () => {
   const [fullname, setFullname] = useState('');
   const [experience, setExperience] = useState(0);
   const [rememberMe, setRememberMe] = useState(true);
-
-  const [actionCooldownUntil, setActionCooldownUntil] = useState(0);
-
-  React.useEffect(() => {
-    try {
-      localStorage.removeItem(AUTH_GUARD_KEY);
-    } catch {}
-  }, []);
+  const [honeypot, setHoneypot] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [cooldownUntil, setCooldownUntil] = useState(0);
 
   React.useEffect(() => {
     if (!authLoading && user) {
@@ -133,54 +124,17 @@ const AuthPage: React.FC = () => {
 
     let matchedUser: any = null;
 
-    if (isSuperAdminEmail) {
-      try {
-        const profileSnap = await getDoc(doc(db, 'profiles', uid));
-        if (profileSnap.exists()) {
-          matchedUser = profileSnap.data();
-        }
-      } catch {}
-      return {
-        isAuthorized: true,
-        isAdmin: true,
-        userDoc: matchedUser || {
-          uid,
-          email: cleanEmail,
-          role: 'admin',
-          adminVerified: true,
-          accountStatus: 'active',
-        },
-      };
-    }
-
-    // 1. Check user record by UID (profiles first, then users)
+    // 1. Check user record by UID
     try {
-      const profileSnap = await getDoc(doc(db, 'profiles', uid));
-      if (profileSnap.exists()) {
-        matchedUser = profileSnap.data();
+      const userDocSnap = await getDoc(doc(db, 'users', uid));
+      if (userDocSnap.exists()) {
+        matchedUser = userDocSnap.data();
       }
-    } catch {}
-
-    if (!matchedUser) {
-      try {
-        const userDocSnap = await getDoc(doc(db, 'users', uid));
-        if (userDocSnap.exists()) {
-          matchedUser = userDocSnap.data();
-        }
-      } catch {}
+    } catch (err) {
+      console.warn('Could not read user doc by UID:', err);
     }
 
-    // 2. If not found by UID, check by email (profiles, then users)
-    if (!matchedUser && cleanEmail) {
-      try {
-        const pq = query(collection(db, 'profiles'), where('email', '==', cleanEmail));
-        const profileEmailSnap = await getDocs(pq);
-        if (!profileEmailSnap.empty) {
-          matchedUser = profileEmailSnap.docs[0].data();
-        }
-      } catch {}
-    }
-
+    // 2. If not found by UID, check by email (in case created by admin with email/password)
     if (!matchedUser && cleanEmail) {
       try {
         const q = query(collection(db, 'users'), where('email', '==', cleanEmail));
@@ -199,7 +153,9 @@ const AuthPage: React.FC = () => {
             { merge: true }
           ).catch(() => null);
         }
-      } catch {}
+      } catch (err) {
+        console.warn('Could not query user by email:', err);
+      }
     }
 
     // 3. Super Admin always gets access
@@ -286,33 +242,30 @@ const AuthPage: React.FC = () => {
     setError(null);
     setMessage(null);
 
-    const cleanEmail = email.trim().toLowerCase();
-    const rawPassword = password;
-    const trimmedPassword = password.trim();
-
-    if (!cleanEmail || !trimmedPassword) {
-      setError('Please enter both your work email and password.');
+    if (honeypot) {
       return;
     }
 
-    if (trimmedPassword.length < 6) {
-      setError('Invalid email or password.');
+    if (cooldownUntil > Date.now()) {
+      const secs = Math.ceil((cooldownUntil - Date.now()) / 1000);
+      setError(`Too many failed attempts. Please wait ${secs}s before trying again.`);
       return;
     }
 
     setLoading(true);
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanPassword = password.trim();
+
+    if (!cleanEmail || !cleanPassword) {
+      setError('Please enter both your work email and password.');
+      setLoading(false);
+      return;
+    }
+
     try {
       await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
-      let userCredential;
-      try {
-        userCredential = await signInWithEmailAndPassword(auth, cleanEmail, rawPassword);
-      } catch (primaryErr: any) {
-        if (rawPassword !== trimmedPassword && primaryErr?.code === 'auth/invalid-credential') {
-          userCredential = await signInWithEmailAndPassword(auth, cleanEmail, trimmedPassword);
-        } else {
-          throw primaryErr;
-        }
-      }
+      const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
 
       const authCheck = await verifyApprovedRecruiterOrAdmin(cleanEmail, userCredential.user.uid);
       if (!authCheck.isAuthorized) {
@@ -322,34 +275,9 @@ const AuthPage: React.FC = () => {
         return;
       }
 
-      const verifiedRole = authCheck.isAdmin ? 'admin' : (authCheck.userDoc?.role || 'recruiter');
-      const syncedProfile = {
-        ...(authCheck.userDoc || {}),
-        uid: userCredential.user.uid,
-        email: cleanEmail,
-        role: verifiedRole,
-        adminVerified: true,
-        accountStatus: 'active',
-        updatedAt: serverTimestamp(),
-      };
-      await Promise.all([
-        setDoc(doc(db, 'profiles', userCredential.user.uid), syncedProfile, { merge: true }).catch(() => null),
-        setDoc(doc(db, 'users', userCredential.user.uid), syncedProfile, { merge: true }).catch(() => null),
-      ]);
-      try {
-        localStorage.setItem(
-          'ixp_user_profile',
-          JSON.stringify({
-            ...(authCheck.userDoc || {}),
-            uid: userCredential.user.uid,
-            email: cleanEmail,
-            role: verifiedRole,
-            adminVerified: true,
-            accountStatus: 'active',
-          })
-        );
-      } catch {}
-      await refreshProfile();
+      setFailedAttempts(0);
+      setCooldownUntil(0);
+
       if (authCheck.isAdmin) {
         navigate('/admin');
       } else {
@@ -357,6 +285,11 @@ const AuthPage: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Firebase Auth Login Error:', err);
+      const nextFailed = failedAttempts + 1;
+      setFailedAttempts(nextFailed);
+      if (nextFailed >= 5) {
+        setCooldownUntil(Date.now() + 30000);
+      }
       const code = err.code || '';
       const rawMsg = err.message || '';
 
@@ -368,9 +301,9 @@ const AuthPage: React.FC = () => {
         rawMsg.includes('EMAIL_NOT_FOUND') ||
         rawMsg.includes('INVALID_PASSWORD')
       ) {
-        setError('Invalid email or password. Please verify your credentials.');
+        setError('Invalid email or password. Please verify your credentials or ensure this account was registered and approved by an admin.');
       } else if (code === 'auth/invalid-email' || rawMsg.includes('INVALID_EMAIL')) {
-        setError('Invalid email address format. Please check for typos.');
+        setError('Invalid email address format. Please check for accidental trailing spaces or typos.');
       } else if (code === 'auth/user-disabled' || rawMsg.includes('USER_DISABLED')) {
         setError('This account has been disabled. Please contact your system administrator.');
       } else if (code === 'auth/too-many-requests' || rawMsg.includes('TOO_MANY_ATTEMPTS')) {
@@ -498,13 +431,8 @@ const AuthPage: React.FC = () => {
 
   const handleSignup = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (actionCooldownUntil > Date.now()) {
-      setError(`Please wait ${Math.ceil((actionCooldownUntil - Date.now()) / 1000)}s before submitting another request.`);
-      return;
-    }
     setLoading(true);
     setError(null);
-    setActionCooldownUntil(Date.now() + 30000);
     setMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
@@ -536,13 +464,8 @@ const AuthPage: React.FC = () => {
 
   const handleResetPassword = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (actionCooldownUntil > Date.now()) {
-      setError(`Please wait ${Math.ceil((actionCooldownUntil - Date.now()) / 1000)}s before requesting another reset email.`);
-      return;
-    }
     setLoading(true);
     setError(null);
-    setActionCooldownUntil(Date.now() + 30000);
     setMessage(null);
 
     const cleanEmail = email.trim().toLowerCase();
@@ -554,7 +477,7 @@ const AuthPage: React.FC = () => {
 
     try {
       const actionCodeSettings = {
-        url: typeof window !== 'undefined' ? `${window.location.origin}/auth` : 'https://interviewxpert.in/auth',
+        url: typeof window !== 'undefined' ? `${window.location.origin}/login` : 'https://interviewxpert.in/login',
         handleCodeInApp: false,
       };
       await sendPasswordResetEmail(auth, cleanEmail, actionCodeSettings);
@@ -575,44 +498,48 @@ const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9F5] text-[#111215] flex flex-col justify-between selection:bg-[#D4F82C] selection:text-[#111215] font-sans">
+    <div className="min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] flex flex-col justify-between selection:bg-[#D4F82C] selection:text-[#111215] transition-colors duration-300 font-sans">
       {/* ── Top Header Navigation ── */}
       <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <HireXLogo size="md" withLink to="/" isDark={false} />
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white text-[#575A51] border border-[#E4E7DC]">
-            Recruiter & Admin Portal
+          <HireXLogo size="md" withLink to="/" isDark={isDark} />
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white dark:bg-white/10 text-[#575A51] dark:text-neutral-300 border border-[#E4E7DC] dark:border-white/10">
+            <ShieldCheck size={13} className="text-[#8FB305] dark:text-[#D4F82C]" />
+            Secure Recruiter Portal
           </span>
         </div>
 
         <Link
           to="/"
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#575A51] hover:text-[#111215] bg-white border border-[#E4E7DC] transition-colors"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-[#575A51] dark:text-neutral-300 hover:text-[#111215] dark:hover:text-white bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 transition-all"
         >
           <ArrowLeft size={14} />
-          <span>Back to Home</span>
+          Back to Home
         </Link>
       </header>
 
-      {/* ── Centered Sober Auth Card ── */}
+      {/* ── Centered Minimal Auth Card ── */}
       <main className="w-full max-w-md mx-auto px-4 py-6 my-auto">
-        <div className="rounded-2xl bg-white border border-[#E4E7DC] p-6 sm:p-8 shadow-sm">
+        <div className="relative rounded-3xl bg-white dark:bg-[#15161A] border border-[#E4E7DC] dark:border-white/10 p-6 sm:p-8 shadow-xl">
+          {/* Top Accent Strip */}
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 h-1 w-20 bg-[#D4F82C] rounded-b-full" />
+
           {/* Header Badge & Mode Switcher */}
           <div className="flex items-center justify-between gap-2 mb-5">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#575A51]">
-              <ShieldCheck size={14} className="text-[#5B7A00]" />
-              <span>Protected Workspace</span>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#D4F82C]/15 dark:bg-[#D4F82C]/10 border border-[#8FB305]/30 text-[11px] font-bold text-[#111215] dark:text-[#D4F82C]">
+              <LockKeyhole size={12} className="text-[#8FB305] dark:text-[#D4F82C]" />
+              <span>Recruiter & Admin</span>
             </div>
 
             {mode !== 'reset' && (
-              <div className="flex items-center p-0.5 rounded-full bg-[#F8F9F5] border border-[#E4E7DC]">
+              <div className="flex items-center p-1 rounded-full bg-[#F8F9F5] dark:bg-[#1D1F24] border border-[#E4E7DC] dark:border-white/10">
                 <button
                   type="button"
                   onClick={() => switchMode('login')}
-                  className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                  className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${
                     mode === 'login'
-                      ? 'bg-[#111215] text-white'
-                      : 'text-[#73766C] hover:text-[#111215]'
+                      ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] shadow-xs'
+                      : 'text-[#73766C] dark:text-neutral-400 hover:text-[#111215] dark:hover:text-white'
                   }`}
                 >
                   Sign In
@@ -620,10 +547,10 @@ const AuthPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => switchMode('signup')}
-                  className={`px-3 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer ${
+                  className={`px-3 py-1 text-xs font-bold rounded-full transition-all cursor-pointer ${
                     mode === 'signup'
-                      ? 'bg-[#111215] text-white'
-                      : 'text-[#73766C] hover:text-[#111215]'
+                      ? 'bg-[#111215] text-white dark:bg-[#D4F82C] dark:text-[#111215] shadow-xs'
+                      : 'text-[#73766C] dark:text-neutral-400 hover:text-[#111215] dark:hover:text-white'
                   }`}
                 >
                   Request
@@ -634,36 +561,36 @@ const AuthPage: React.FC = () => {
 
           {/* Title & Subtitle */}
           <div className="mb-5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#111215]">
-              {mode === 'login' ? 'Sign in to SRK ATS' : mode === 'signup' ? 'Request Recruiter Access' : 'Reset password'}
+            <h1 className="text-2xl font-black tracking-tight text-[#111215] dark:text-white">
+              {mode === 'login' ? 'Sign In' : mode === 'signup' ? 'Request Access' : 'Reset Password'}
             </h1>
-            <p className="mt-1 text-xs text-[#575A51]">
+            <p className="mt-1 text-xs sm:text-sm text-[#575A51] dark:text-neutral-400">
               {mode === 'login'
-                ? 'Enter your authorized credentials to continue.'
+                ? 'Enter your authorized email and password to continue.'
                 : mode === 'signup'
                 ? 'Submit your details for administrator approval.'
-                : 'Enter your verified work email to receive a reset link.'}
+                : 'Enter your work email to receive a password reset link.'}
             </p>
           </div>
 
-              {/* Feedback Alerts */}
-              {(error || message) && (
-                <div
-                  className={`mb-5 p-3.5 rounded-2xl text-xs sm:text-sm flex items-start gap-2.5 transition-all ${
-                    error
-                      ? 'bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-900/50'
-                      : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/50'
-                  }`}
-                  role="status"
-                >
-                  {error ? (
-                    <AlertCircle size={18} className="shrink-0 text-red-600 dark:text-red-400 mt-0.5" />
-                  ) : (
-                    <CheckCircle2 size={18} className="shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                  )}
-                  <span className="leading-snug">{error || message}</span>
-                </div>
+          {/* Feedback Alerts */}
+          {(error || message) && (
+            <div
+              className={`mb-5 p-3.5 rounded-2xl text-xs sm:text-sm flex items-start gap-2.5 transition-all ${
+                error
+                  ? 'bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-900/50'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/50'
+              }`}
+              role="status"
+            >
+              {error ? (
+                <AlertCircle size={18} className="shrink-0 text-red-600 dark:text-red-400 mt-0.5" />
+              ) : (
+                <CheckCircle2 size={18} className="shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
               )}
+              <span className="leading-snug">{error || message}</span>
+            </div>
+          )}
 
               {/* ── Forms ── */}
               {mode === 'reset' ? (
@@ -709,64 +636,17 @@ const AuthPage: React.FC = () => {
                 </form>
               ) : (
                 /* Login & Recruiter Request Forms */
-                <>
-                  {(mode === 'login' || mode === 'signup') && (
-                    <div className="mb-4">
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                          type="button"
-                          onClick={handleGoogleSignIn}
-                          disabled={loading}
-                          className="w-full h-11 sm:h-12 rounded-2xl bg-white dark:bg-[#1D1F24] hover:bg-[#F0F2EB] dark:hover:bg-[#252830] text-[#111215] dark:text-white border border-[#E4E7DC] dark:border-white/10 font-bold text-xs sm:text-sm shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 sm:gap-2.5 group cursor-pointer disabled:opacity-50"
-                        >
-                          <svg className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" viewBox="0 0 24 24">
-                            <path
-                              fill="#4285F4"
-                              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                            />
-                            <path
-                              fill="#34A853"
-                              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                            />
-                            <path
-                              fill="#FBBC05"
-                              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                            />
-                            <path
-                              fill="#EA4335"
-                              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                            />
-                          </svg>
-                          <span>Google</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleGithubSignIn}
-                          disabled={loading}
-                          className="w-full h-11 sm:h-12 rounded-2xl bg-white dark:bg-[#1D1F24] hover:bg-[#F0F2EB] dark:hover:bg-[#252830] text-[#111215] dark:text-white border border-[#E4E7DC] dark:border-white/10 font-bold text-xs sm:text-sm shadow-xs hover:shadow-sm transition-all flex items-center justify-center gap-2 sm:gap-2.5 group cursor-pointer disabled:opacity-50"
-                        >
-                          <svg className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 fill-current" viewBox="0 0 24 24">
-                            <path
-                              fillRule="evenodd"
-                              clipRule="evenodd"
-                              d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"
-                            />
-                          </svg>
-                          <span>GitHub</span>
-                        </button>
-                      </div>
-
-                      <div className="relative my-4 flex items-center justify-center">
-                        <div className="border-t border-[#E4E7DC] dark:border-white/10 w-full" />
-                        <span className="bg-white dark:bg-[#15161A] px-3 text-[10px] font-bold uppercase tracking-wider text-[#73766C] dark:text-neutral-400 absolute">
-                          {mode === 'signup' ? 'or request with email' : 'or sign in with email'}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  <form onSubmit={mode === 'login' ? handleLogin : handleSignup} className="space-y-4">
+                <form onSubmit={mode === 'login' ? handleLogin : handleSignup} className="space-y-4">
+                  {/* Bot Honeypot */}
+                  <input
+                    type="text"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    aria-hidden="true"
+                    value={honeypot}
+                    onChange={(e) => setHoneypot(e.target.value)}
+                    className="hidden"
+                  />
                   
                   {/* Additional Signup Fields */}
                   {mode === 'signup' && (
@@ -909,7 +789,7 @@ const AuthPage: React.FC = () => {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full h-11 rounded-full bg-[#111215] hover:bg-[#202227] text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-50 mt-2"
+                    className="w-full h-11 sm:h-12 rounded-full bg-[#111215] hover:bg-[#202227] text-white dark:bg-[#D4F82C] dark:hover:bg-[#C2E820] dark:text-[#111215] font-bold text-sm shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-50 mt-2"
                   >
                     <span>
                       {loading
@@ -917,10 +797,10 @@ const AuthPage: React.FC = () => {
                           ? 'Authenticating…'
                           : 'Submitting request…'
                         : mode === 'login'
-                        ? 'Sign In'
-                        : 'Submit Request'}
+                        ? 'Sign In to Workspace'
+                        : 'Submit Recruiter Request'}
                     </span>
-                    {!loading && <ArrowRight size={16} className="group-hover:translate-x-0.5 transition-transform" />}
+                    {!loading && <ArrowRight size={17} className="group-hover:translate-x-0.5 transition-transform" />}
                   </button>
 
                   {/* Mode Switch Helper */}
@@ -949,8 +829,11 @@ const AuthPage: React.FC = () => {
                       </>
                     )}
                   </div>
+                  <div className="pt-3 mt-1 border-t border-[#E4E7DC]/70 dark:border-white/10 flex items-center justify-center gap-2 text-[11px] text-[#73766C] dark:text-neutral-400">
+                    <ShieldCheck size={14} className="text-[#8FB305] dark:text-[#D4F82C] shrink-0" />
+                    <span>TLS Encrypted • Role-Verified Access</span>
+                  </div>
                 </form>
-              </>
             )}
 
         </div>

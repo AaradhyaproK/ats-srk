@@ -91,7 +91,7 @@ const ProtectedRoute: React.FC<{
 }> = ({ children, role, permissionKey, loadingFallback }) => {
   const { user, userProfile, loading } = useAuth();
 
-  if (loading || (user && !userProfile)) return <>{loadingFallback || <DefaultRouteLoader />}</>;
+  if (loading) return <>{loadingFallback || <DefaultRouteLoader />}</>;
 
   if (!user) return <Navigate to="/auth" replace />;
 

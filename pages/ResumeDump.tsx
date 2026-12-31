@@ -2070,46 +2070,42 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
       return;
     }
     setDeletingCandidateId(candidate.id);
-    try {
-      // 1. Delete primary candidate document from Firestore
-      await deleteDoc(doc(db, 'resumeDumpCandidates', candidate.id)).catch(() => null);
-      await deleteDoc(doc(db, 'resumeDump', candidate.id)).catch(() => null);
+    // Optimistically remove from UI & cache immediately
+    setCandidates((prev) => {
+      const next = prev.filter((c) => c.id !== candidate.id);
+      try {
+        sessionStorage.setItem(CANDIDATES_POOL_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: next }));
+      } catch {}
+      return next;
+    });
+    if (skillsPanelCandidate?.id === candidate.id) setSkillsPanelCandidate(null);
 
-      // 2. Also delete all matching candidate records by email so stale data is completely purged
+    try {
       const targetEmail = (candidate.email || '').trim().toLowerCase();
+      const tasks: Promise<any>[] = [
+        deleteDoc(doc(db, 'resumeDumpCandidates', candidate.id)).catch(() => null),
+        deleteDoc(doc(db, 'resumeDump', candidate.id)).catch(() => null),
+        deleteFromCloudinaryByUrls([
+          candidate.resumeUrl,
+          (candidate as any).enrollmentConsentPdfUrl,
+          (candidate as any).photoUrl,
+        ]).catch((err) => console.warn('Cloudinary delete notice:', err)),
+      ];
+
       if (targetEmail && targetEmail.includes('@')) {
-        try {
-          const matchingSnap = await getDocs(query(collection(db, 'resumeDumpCandidates'), where('email', '==', targetEmail))).catch(() => null);
-          if (matchingSnap && !matchingSnap.empty) {
-            await Promise.all(matchingSnap.docs.map((d) => deleteDoc(d.ref).catch(() => null)));
-          }
-          const matchingDumpSnap = await getDocs(query(collection(db, 'resumeDump'), where('email', '==', targetEmail))).catch(() => null);
-          if (matchingDumpSnap && !matchingDumpSnap.empty) {
-            await Promise.all(matchingDumpSnap.docs.map((d) => deleteDoc(d.ref).catch(() => null)));
-          }
-        } catch (e) {
-          console.warn("Clean matching email docs notice:", e);
-        }
+        tasks.push(
+          getDocs(query(collection(db, 'resumeDumpCandidates'), where('email', '==', targetEmail)))
+            .then((snap) => Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => null))))
+            .catch(() => null),
+          getDocs(query(collection(db, 'resumeDump'), where('email', '==', targetEmail)))
+            .then((snap) => Promise.all(snap.docs.map((d) => deleteDoc(d.ref).catch(() => null))))
+            .catch(() => null)
+        );
       }
 
-      // 3. Delete candidate resume, consent PDF & photo from Cloudinary
-      await deleteFromCloudinaryByUrls([
-        candidate.resumeUrl,
-        (candidate as any).enrollmentConsentPdfUrl,
-        (candidate as any).photoUrl,
-      ]).catch((err) => console.warn('Cloudinary delete notice:', err));
+      await Promise.all(tasks);
 
-      // 4. Update local state & cache immediately
-      setCandidates((prev) => {
-        const next = prev.filter((c) => c.id !== candidate.id);
-        try {
-          sessionStorage.setItem(CANDIDATES_POOL_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: next }));
-        } catch {}
-        return next;
-      });
-      if (skillsPanelCandidate?.id === candidate.id) setSkillsPanelCandidate(null);
-
-      // 5. Log audit event
+      // Log audit event
       const creatorInfo = {
         uid: user?.uid || '',
         name: userProfile?.name || user?.email || 'Recruiter',

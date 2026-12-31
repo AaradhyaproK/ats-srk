@@ -324,6 +324,8 @@ const AdminDashboard: React.FC = () => {
         profilePhotoURL: null
       });
       await deleteDoc(doc(db, 'recruiterRequests', req.id));
+      setRequests(prev => prev.filter(r => r.id !== req.id));
+      try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
       await signOut(secondaryAuth);
       await deleteApp(secondaryApp);
       messageBox.showSuccess(`Recruiter created successfully!\nEmail: ${req.email}\nPassword: ${tempPassword}`);
@@ -338,61 +340,125 @@ const AdminDashboard: React.FC = () => {
 
   const handleRejectRequest = (id: string) => {
     messageBox.showConfirm("Are you sure you want to reject this request?", async () => {
-      try { await deleteDoc(doc(db, 'recruiterRequests', id)); } catch (error) { console.error("Error rejecting:", error); }
+      const prevRequests = requests;
+      setRequests(prev => prev.filter(r => r.id !== id));
+      try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
+      try {
+        await deleteDoc(doc(db, 'recruiterRequests', id));
+        messageBox.showSuccess("Request deleted.");
+      } catch (error: any) {
+        setRequests(prevRequests);
+        console.error("Error rejecting:", error);
+        messageBox.showError("Failed to delete request: " + (error?.message || "Permission denied"));
+      }
     });
   };
 
   const toggleUserStatus = async (user: any) => {
     if (user.role === 'admin') return;
     const newStatus = user.accountStatus === 'active' ? 'disabled' : 'active';
-    try { await updateDoc(doc(db, 'users', user.id), { accountStatus: newStatus }); } catch (error) { console.error("Error updating status:", error); }
+    const prevUsers = users;
+    setUsers(prev => prev.map(u => u.id === user.id ? { ...u, accountStatus: newStatus } : u));
+    try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
+    try {
+      await updateDoc(doc(db, 'users', user.id), { accountStatus: newStatus });
+    } catch (error) {
+      setUsers(prevUsers);
+      console.error("Error updating status:", error);
+    }
   };
 
   const handleDeleteJob = (jobId: string) => {
     messageBox.showConfirm("Are you sure you want to delete this job posting?", async () => {
-      try { await deleteDoc(doc(db, 'jobs', jobId)); } catch (error) { console.error("Error deleting job:", error); }
+      const prevJobs = jobs;
+      const prevInterviews = interviews;
+      setJobs(prev => prev.filter(j => j.id !== jobId));
+      setInterviews(prev => prev.filter(j => j.id !== jobId));
+      try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
+      try {
+        await Promise.all([
+          deleteDoc(doc(db, 'interviews', jobId)).catch(() => null),
+          deleteDoc(doc(db, 'jobs', jobId)).catch(() => null),
+        ]);
+        messageBox.showSuccess("Job deleted.");
+      } catch (error: any) {
+        setJobs(prevJobs);
+        setInterviews(prevInterviews);
+        console.error("Error deleting job:", error);
+        messageBox.showError("Failed to delete job: " + (error?.message || "Permission denied"));
+      }
     });
   };
 
   const handleDeleteUser = (userId: string) => {
     messageBox.showConfirm("Are you sure you want to delete this user?", async () => {
+      const prevUsers = users;
+      setUsers(prev => prev.filter(u => u.id !== userId));
+      try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
       try {
-        await deleteDoc(doc(db, 'users', userId));
-        try { await deleteDoc(doc(db, 'profiles', userId)); } catch (e) { }
-      } catch (error) { console.error("Error deleting user:", error); messageBox.showError("Failed to delete user."); }
+        await Promise.all([
+          deleteDoc(doc(db, 'users', userId)),
+          deleteDoc(doc(db, 'profiles', userId)).catch(() => null),
+        ]);
+        messageBox.showSuccess("User deleted.");
+      } catch (error) {
+        setUsers(prevUsers);
+        console.error("Error deleting user:", error);
+        messageBox.showError("Failed to delete user.");
+      }
     });
   };
 
   const toggleEmailVerification = async (user: any) => {
     const newStatus = !user.adminVerified;
-    try { await updateDoc(doc(db, 'users', user.id), { adminVerified: newStatus }); } catch (error) { console.error("Error updating verification:", error); }
+    const prevUsers = users;
+    setUsers(prev => prev.map(u => u.id === user.id ? { ...u, adminVerified: newStatus } : u));
+    try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
+    try {
+      await updateDoc(doc(db, 'users', user.id), { adminVerified: newStatus });
+    } catch (error) {
+      setUsers(prevUsers);
+      console.error("Error updating verification:", error);
+    }
   };
 
   const handleMarkContactRead = async (id: string) => {
+    const prevContacts = contactSubmissions;
+    setContactSubmissions(prev => prev.map(c => c.id === id ? { ...c, status: 'read' } : c));
+    try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
     try {
       await updateDoc(doc(db, 'contactSubmissions', id), { status: 'read' });
       messageBox.showSuccess("Marked as read");
     } catch (error) {
+      setContactSubmissions(prevContacts);
       console.error("Error updating contact:", error);
       messageBox.showError("Failed to update status");
     }
   };
 
   const handleMarkBugFixed = async (id: string) => {
+    const prevBugs = bugReports;
+    setBugReports(prev => prev.map(b => b.id === id ? { ...b, status: 'fixed' } : b));
+    try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
     try {
       await updateDoc(doc(db, 'bugReports', id), { status: 'fixed' });
       messageBox.showSuccess("Marked as fixed");
     } catch (error) {
+      setBugReports(prevBugs);
       console.error("Error updating bug:", error);
       messageBox.showError("Failed to update status");
     }
   };
 
   const handleApproveReview = async (reviewId: string, currentStatus: boolean) => {
+    const prevReviews = allReviews;
+    setAllReviews(prev => prev.map(r => r.id === reviewId ? { ...r, approved: !currentStatus } : r));
+    try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
     try {
       await updateDoc(doc(db, 'reviews', reviewId), { approved: !currentStatus });
       messageBox.showSuccess(`Review status updated to ${!currentStatus ? 'Approved' : 'Pending'}.`);
     } catch (error) {
+      setAllReviews(prevReviews);
       console.error("Error updating review status:", error);
       messageBox.showError("Failed to update review status.");
     }
@@ -400,10 +466,14 @@ const AdminDashboard: React.FC = () => {
 
   const handleDeleteReview = (reviewId: string) => {
     messageBox.showConfirm("Are you sure you want to delete this review permanently?", async () => {
+      const prevReviews = allReviews;
+      setAllReviews(prev => prev.filter(r => r.id !== reviewId));
+      try { sessionStorage.removeItem('srk_admin_dash_cache_v1'); } catch {}
       try {
         await deleteDoc(doc(db, 'reviews', reviewId));
         messageBox.showSuccess("Review deleted.");
       } catch (error) {
+        setAllReviews(prevReviews);
         console.error("Error deleting review:", error);
         messageBox.showError("Failed to delete review.");
       }

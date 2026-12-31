@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, onAuthStateChanged, signOut as firebaseSignOut } from 'firebase/auth';
-import { doc, getDoc, getDocs, onSnapshot, collection, query, where } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 import { UserProfile } from '../types';
 
@@ -53,16 +53,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const currentUser = auth.currentUser;
-      if (!merged.role && currentUser?.email) {
-        const cleanEmail = currentUser.email.trim().toLowerCase();
-        const emailSnap = await getDocs(
-          query(collection(db, 'profiles'), where('email', '==', cleanEmail))
-        ).catch(() => null);
-        if (emailSnap && !emailSnap.empty) {
-          merged = { ...merged, ...emailSnap.docs[0].data() };
-        }
-      }
-
       const isAdminEmail = currentUser?.email === 'admin@snab.co.in' || currentUser?.email === 'admin@dsauce.io' || currentUser?.email?.includes('admin');
       const resolvedRole = merged.role || (isAdminEmail ? 'admin' : undefined);
       const resolvedName = merged.name || merged.displayName || currentUser?.displayName || 'User';
@@ -82,7 +72,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(updatedProfile));
       } catch (e) {}
-      setLoading(false);
     } catch (err) {
       console.error("Error fetching profile:", err);
     }
@@ -115,56 +104,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch (e) {}
 
         const updateCombined = () => {
-          setUserProfile((prev) => {
-            let liveCached: any = null;
-            try {
-              const raw = localStorage.getItem(CACHED_PROFILE_KEY);
-              const parsed = raw ? JSON.parse(raw) : null;
-              if (parsed && parsed.uid === currentUser.uid) liveCached = parsed;
-            } catch {}
+          const combined = { ...userData, ...profileData };
 
-            const prevSameUid = prev && prev.uid === currentUser.uid ? prev : null;
-            const combined = { ...(liveCached || {}), ...(prevSameUid || {}), ...userData, ...profileData };
+          const isAdminEmail = currentUser.email === 'admin@snab.co.in' || currentUser.email === 'admin@dsauce.io' || currentUser.email?.includes('admin');
+          const resolvedRole = combined.role || (hasSameUidCache ? sameUidCachedRole : undefined) || (isAdminEmail ? 'admin' : undefined);
+          const resolvedName = combined.name || combined.displayName || currentUser.displayName || 'User';
+          const resolvedPhone = combined.phoneNumber || combined.phone || combined.contactNumber || currentUser.phoneNumber || '';
 
-            const isAdminEmail = currentUser.email === 'admin@snab.co.in' || currentUser.email === 'admin@dsauce.io' || currentUser.email?.includes('admin');
-            const verifiedCachedRole =
-              (prevSameUid?.role === 'admin' || prevSameUid?.role === 'recruiter') ? prevSameUid.role :
-              (liveCached?.role === 'admin' || liveCached?.role === 'recruiter') ? liveCached.role :
-              (hasSameUidCache && (sameUidCachedRole === 'admin' || sameUidCachedRole === 'recruiter')) ? sameUidCachedRole :
-              undefined;
-            const snapshotRole =
-              (profileData?.role === 'admin' || profileData?.role === 'recruiter') ? profileData.role :
-              (userData?.role === 'admin' || userData?.role === 'recruiter') ? userData.role :
-              undefined;
-            const resolvedRole =
-              snapshotRole ||
-              verifiedCachedRole ||
-              combined.role ||
-              (isAdminEmail ? 'admin' : undefined);
-            const resolvedAdminVerified =
-              resolvedRole === 'recruiter' && (profileData?.adminVerified === true || liveCached?.adminVerified === true || prevSameUid?.adminVerified === true)
-                ? true
-                : combined.adminVerified;
-            const resolvedName = combined.name || combined.displayName || currentUser.displayName || 'User';
-            const resolvedPhone = combined.phoneNumber || combined.phone || combined.contactNumber || currentUser.phoneNumber || '';
+          const updated: UserProfile = {
+            ...combined,
+            uid: currentUser.uid,
+            email: currentUser.email || combined.email || '',
+            name: resolvedName,
+            phone: resolvedPhone,
+            phoneNumber: resolvedPhone,
+            role: resolvedRole,
+          } as UserProfile;
 
-            const updated: UserProfile = {
-              ...combined,
-              uid: currentUser.uid,
-              email: currentUser.email || combined.email || '',
-              name: resolvedName,
-              phone: resolvedPhone,
-              phoneNumber: resolvedPhone,
-              role: resolvedRole,
-              adminVerified: resolvedAdminVerified,
-            } as UserProfile;
-
-            try {
-              localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(updated));
-            } catch (e) {}
-
-            return updated;
-          });
+          setUserProfile(updated);
+          try {
+            localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(updated));
+          } catch (e) {}
         };
 
         if (hasSameUidCache) {
@@ -206,10 +166,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             updateCombined();
             markLoadedIfReady();
           },
-          async () => {
-            if (!profileData?.role) {
-              await fetchProfile(currentUser.uid);
-            }
+          () => {
             userLoaded = true;
             markLoadedIfReady();
           }
