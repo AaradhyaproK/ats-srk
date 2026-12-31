@@ -431,6 +431,8 @@ export default function HotLeads() {
           shortlistUrl: `${window.location.origin}/review/${newShareId}`,
         });
       }
+    }, (err) => {
+      console.warn('Shortlist listener error:', err);
     });
 
     // Initial sync of shortlisted candidates for this job

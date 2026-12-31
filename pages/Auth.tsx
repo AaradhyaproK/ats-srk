@@ -58,43 +58,10 @@ type AuthMode = 'login' | 'signup' | 'reset';
 
 const AUTH_GUARD_KEY = 'srk_auth_guard_v1';
 
-interface AuthGuardState {
-  failedCount: number;
-  lockUntil: number;
-  lastEmail?: string;
-}
 
-const readAuthGuard = (): AuthGuardState => {
-  try {
-    const raw = localStorage.getItem(AUTH_GUARD_KEY);
-    if (!raw) return { failedCount: 0, lockUntil: 0 };
-    const parsed = JSON.parse(raw);
-    return {
-      failedCount: Number(parsed?.failedCount || 0),
-      lockUntil: Number(parsed?.lockUntil || 0),
-      lastEmail: parsed?.lastEmail,
-    };
-  } catch {
-    return { failedCount: 0, lockUntil: 0 };
-  }
-};
-
-const writeAuthGuard = (next: AuthGuardState) => {
-  try {
-    localStorage.setItem(AUTH_GUARD_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
-};
-
-const createSecurityChallenge = () => {
-  const a = Math.floor(Math.random() * 9) + 2;
-  const b = Math.floor(Math.random() * 9) + 1;
-  return { question: `${a} + ${b}`, answer: String(a + b) };
-};
 
 const AuthPage: React.FC = () => {
-  const { user, userProfile, loading: authLoading } = useAuth();
+  const { user, userProfile, loading: authLoading, refreshProfile } = useAuth();
   const { isDark } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -121,54 +88,13 @@ const AuthPage: React.FC = () => {
   const [experience, setExperience] = useState(0);
   const [rememberMe, setRememberMe] = useState(true);
 
-  // Brute-force & credential-stuffing protection state
-  const [guardState, setGuardState] = useState<AuthGuardState>(() => readAuthGuard());
-  const [lockSecondsLeft, setLockSecondsLeft] = useState<number>(() => {
-    const g = readAuthGuard();
-    return g.lockUntil > Date.now() ? Math.ceil((g.lockUntil - Date.now()) / 1000) : 0;
-  });
-  const [challenge, setChallenge] = useState(() => createSecurityChallenge());
-  const [challengeInput, setChallengeInput] = useState('');
   const [actionCooldownUntil, setActionCooldownUntil] = useState(0);
 
   React.useEffect(() => {
-    if (guardState.lockUntil <= Date.now()) {
-      setLockSecondsLeft(0);
-      return;
-    }
-    const tick = () => {
-      const remaining = Math.ceil((guardState.lockUntil - Date.now()) / 1000);
-      setLockSecondsLeft(remaining > 0 ? remaining : 0);
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [guardState.lockUntil]);
-
-  const recordFailedAttempt = (attemptedEmail?: string) => {
-    const nextCount = guardState.failedCount + 1;
-    let lockoutSeconds = 0;
-    if (nextCount >= 8) lockoutSeconds = 900; // 15 minutes
-    else if (nextCount >= 5) lockoutSeconds = 300; // 5 minutes
-    else if (nextCount >= 3) lockoutSeconds = 30; // 30 seconds
-
-    const nextState: AuthGuardState = {
-      failedCount: nextCount,
-      lockUntil: lockoutSeconds > 0 ? Date.now() + lockoutSeconds * 1000 : 0,
-      lastEmail: attemptedEmail,
-    };
-    setGuardState(nextState);
-    writeAuthGuard(nextState);
-    setChallenge(createSecurityChallenge());
-    setChallengeInput('');
-  };
-
-  const resetAuthGuard = () => {
-    const clean: AuthGuardState = { failedCount: 0, lockUntil: 0 };
-    setGuardState(clean);
-    writeAuthGuard(clean);
-    setChallengeInput('');
-  };
+    try {
+      localStorage.removeItem(AUTH_GUARD_KEY);
+    } catch {}
+  }, []);
 
   React.useEffect(() => {
     if (!authLoading && user) {
@@ -360,28 +286,16 @@ const AuthPage: React.FC = () => {
     setError(null);
     setMessage(null);
 
-    if (guardState.lockUntil > Date.now()) {
-      const secs = Math.ceil((guardState.lockUntil - Date.now()) / 1000);
-      setError(`Too many failed login attempts. Please wait ${secs}s before trying again.`);
-      return;
-    }
-
-    if (guardState.failedCount >= 2 && challengeInput.trim() !== challenge.answer) {
-      setError('Security check failed. Please solve the math verification below.');
-      setChallenge(createSecurityChallenge());
-      setChallengeInput('');
-      return;
-    }
-
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
+    const rawPassword = password;
+    const trimmedPassword = password.trim();
 
-    if (!cleanEmail || !cleanPassword) {
+    if (!cleanEmail || !trimmedPassword) {
       setError('Please enter both your work email and password.');
       return;
     }
 
-    if (cleanPassword.length < 6) {
+    if (trimmedPassword.length < 6) {
       setError('Invalid email or password.');
       return;
     }
@@ -389,18 +303,53 @@ const AuthPage: React.FC = () => {
     setLoading(true);
     try {
       await setPersistence(auth, rememberMe ? browserLocalPersistence : browserSessionPersistence);
-      const userCredential = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
+      let userCredential;
+      try {
+        userCredential = await signInWithEmailAndPassword(auth, cleanEmail, rawPassword);
+      } catch (primaryErr: any) {
+        if (rawPassword !== trimmedPassword && primaryErr?.code === 'auth/invalid-credential') {
+          userCredential = await signInWithEmailAndPassword(auth, cleanEmail, trimmedPassword);
+        } else {
+          throw primaryErr;
+        }
+      }
 
       const authCheck = await verifyApprovedRecruiterOrAdmin(cleanEmail, userCredential.user.uid);
       if (!authCheck.isAuthorized) {
         await signOut(auth);
-        recordFailedAttempt(cleanEmail);
         setError(authCheck.errorReason || 'Access Denied: Account not approved for recruiter access.');
         setLoading(false);
         return;
       }
 
-      resetAuthGuard();
+      const verifiedRole = authCheck.isAdmin ? 'admin' : (authCheck.userDoc?.role || 'recruiter');
+      const syncedProfile = {
+        ...(authCheck.userDoc || {}),
+        uid: userCredential.user.uid,
+        email: cleanEmail,
+        role: verifiedRole,
+        adminVerified: true,
+        accountStatus: 'active',
+        updatedAt: serverTimestamp(),
+      };
+      await Promise.all([
+        setDoc(doc(db, 'profiles', userCredential.user.uid), syncedProfile, { merge: true }).catch(() => null),
+        setDoc(doc(db, 'users', userCredential.user.uid), syncedProfile, { merge: true }).catch(() => null),
+      ]);
+      try {
+        localStorage.setItem(
+          'ixp_user_profile',
+          JSON.stringify({
+            ...(authCheck.userDoc || {}),
+            uid: userCredential.user.uid,
+            email: cleanEmail,
+            role: verifiedRole,
+            adminVerified: true,
+            accountStatus: 'active',
+          })
+        );
+      } catch {}
+      await refreshProfile();
       if (authCheck.isAdmin) {
         navigate('/admin');
       } else {
@@ -410,8 +359,6 @@ const AuthPage: React.FC = () => {
       console.error('Firebase Auth Login Error:', err);
       const code = err.code || '';
       const rawMsg = err.message || '';
-
-      recordFailedAttempt(cleanEmail);
 
       if (
         code === 'auth/invalid-credential' ||
@@ -607,7 +554,7 @@ const AuthPage: React.FC = () => {
 
     try {
       const actionCodeSettings = {
-        url: typeof window !== 'undefined' ? `${window.location.origin}/login` : 'https://interviewxpert.in/login',
+        url: typeof window !== 'undefined' ? `${window.location.origin}/auth` : 'https://interviewxpert.in/auth',
         handleCodeInApp: false,
       };
       await sendPasswordResetEmail(auth, cleanEmail, actionCodeSettings);
@@ -698,16 +645,6 @@ const AuthPage: React.FC = () => {
                 : 'Enter your verified work email to receive a reset link.'}
             </p>
           </div>
-
-          {/* Lockout Countdown Banner */}
-          {lockSecondsLeft > 0 && (
-            <div className="mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
-              <LockKeyhole size={15} className="shrink-0 text-amber-700" />
-              <span>
-                Security lockout active. Please wait <strong>{lockSecondsLeft}s</strong> before attempting to sign in again.
-              </span>
-            </div>
-          )}
 
               {/* Feedback Alerts */}
               {(error || message) && (
@@ -968,29 +905,10 @@ const AuthPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Security Challenge after 2 failed attempts */}
-                  {mode === 'login' && guardState.failedCount >= 2 && (
-                    <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                      <label htmlFor="security-check" className="block text-xs font-bold text-amber-900">
-                        Security Verification: What is {challenge.question}?
-                      </label>
-                      <input
-                        id="security-check"
-                        type="text"
-                        inputMode="numeric"
-                        required
-                        value={challengeInput}
-                        onChange={(e) => setChallengeInput(e.target.value)}
-                        placeholder="Enter answer"
-                        className="w-full h-9 px-3 rounded-lg bg-white border border-amber-300 text-xs text-[#111215] focus:outline-none focus:border-[#111215]"
-                      />
-                    </div>
-                  )}
-
                   {/* Submit Button */}
                   <button
                     type="submit"
-                    disabled={loading || (mode === 'login' && lockSecondsLeft > 0)}
+                    disabled={loading}
                     className="w-full h-11 rounded-full bg-[#111215] hover:bg-[#202227] text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 group cursor-pointer disabled:opacity-50 mt-2"
                   >
                     <span>
@@ -998,13 +916,11 @@ const AuthPage: React.FC = () => {
                         ? mode === 'login'
                           ? 'Authenticating…'
                           : 'Submitting request…'
-                        : mode === 'login' && lockSecondsLeft > 0
-                        ? `Locked (${lockSecondsLeft}s)`
                         : mode === 'login'
                         ? 'Sign In'
                         : 'Submit Request'}
                     </span>
-                    {!loading && lockSecondsLeft === 0 && <ArrowRight size={16} className="group-hover:translate-x-0.5 transition-transform" />}
+                    {!loading && <ArrowRight size={16} className="group-hover:translate-x-0.5 transition-transform" />}
                   </button>
 
                   {/* Mode Switch Helper */}

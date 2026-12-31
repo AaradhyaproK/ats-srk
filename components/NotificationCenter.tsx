@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { collection, query, where, onSnapshot, doc, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
+import { useAuth } from '../context/AuthContext';
 import { sendNotification } from '../services/notificationService';
 import { useMessageBox } from './MessageBox';
 
@@ -28,7 +29,8 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ label }) => {
   // Reply Modal State
   const [replyState, setReplyState] = useState<{ isOpen: boolean; recipientId: string; recipientName: string }>({ isOpen: false, recipientId: '', recipientName: '' });
   const [replyMessage, setReplyMessage] = useState('');
-  const user = auth.currentUser;
+  const { user: authUser } = useAuth();
+  const user = authUser || auth.currentUser;
   const messageBox = useMessageBox();
 
   useEffect(() => {
@@ -55,6 +57,10 @@ const NotificationCenter: React.FC<NotificationCenterProps> = ({ label }) => {
 
       setNotifications(notifs);
       setUnreadCount(notifs.filter(n => !n.read).length);
+    }, (err) => {
+      console.warn('Notification listener error:', err?.code || err);
+      setNotifications([]);
+      setUnreadCount(0);
     });
 
     return () => unsubscribe();

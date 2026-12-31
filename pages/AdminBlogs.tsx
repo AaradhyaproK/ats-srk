@@ -36,6 +36,9 @@ const AdminBlogs: React.FC = () => {
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setBlogs(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as BlogPost)));
       setLoading(false);
+    }, (err) => {
+      console.warn('Blogs listener error:', err);
+      setLoading(false);
     });
     return () => unsubscribe();
   }, []);

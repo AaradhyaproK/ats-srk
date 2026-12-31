@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source not "../dist";
+@source not "../.cloudflare";
 
 /* InterviewXpert neutral theme tokens and compatibility layer */
 

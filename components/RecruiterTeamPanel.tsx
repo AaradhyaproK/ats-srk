@@ -118,7 +118,7 @@ export const RecruiterTeamPanel: React.FC = () => {
       secondaryApp = initializeApp(firebaseConfig, appName);
       const secondaryAuth = getAuth(secondaryApp);
 
-      const userCred = await createUserWithEmailAndPassword(secondaryAuth, email.trim(), password);
+      const userCred = await createUserWithEmailAndPassword(secondaryAuth, email.trim().toLowerCase(), password.trim());
       const subUid = userCred.user.uid;
 
       // 2. Write Secondary Recruiter doc to main Firestore database

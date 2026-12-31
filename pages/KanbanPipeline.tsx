@@ -752,6 +752,8 @@ export default function KanbanPipeline() {
           console.warn('Failed to auto-create client shortlist doc:', e);
         }
       }
+    }, (err) => {
+      console.warn('Shortlist listener error:', err);
     });
 
     return () => unsub();

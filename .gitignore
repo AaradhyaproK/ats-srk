@@ -16,6 +16,7 @@ serviceAccountKey*.json
 # Build output
 dist/
 build/
+.cloudflare/
 
 # OS files
 .DS_Store
