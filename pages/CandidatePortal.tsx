@@ -141,6 +141,7 @@ export interface CandidateApplicationInfo {
     notes?: string;
   };
   recruiterNotes?: string;
+  rejectionReason?: string;
   matchScore?: number;
 }
 
@@ -1218,6 +1219,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                 statusUpdatedAt: data.statusUpdatedAt,
                 scheduledInterview: data.scheduledInterview,
                 recruiterNotes: data.recruiterNotes,
+                rejectionReason: data.rejectionReason,
                 matchScore: data.matchScore,
               };
             }
@@ -1244,6 +1246,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   statusUpdatedAt: data.statusUpdatedAt || appMap[jId]?.statusUpdatedAt,
                   scheduledInterview: data.scheduledInterview || appMap[jId]?.scheduledInterview,
                   recruiterNotes: data.recruiterNotes || appMap[jId]?.recruiterNotes,
+                  rejectionReason: data.rejectionReason || appMap[jId]?.rejectionReason,
                   matchScore: data.matchScore || appMap[jId]?.matchScore,
                 };
               }
@@ -1306,6 +1309,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
               statusUpdatedAt: matchCandidate.statusUpdatedAt || existing?.statusUpdatedAt,
               scheduledInterview: matchCandidate.scheduledInterview || existing?.scheduledInterview,
               recruiterNotes: matchCandidate.recruiterNotes || existing?.recruiterNotes,
+              rejectionReason: matchCandidate.rejectionReason || existing?.rejectionReason,
               matchScore: matchCandidate.matchScore || existing?.matchScore,
             };
             appMap[job.id] = appInfo;
@@ -1807,6 +1811,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                 statusUpdatedAt: matchCand.statusUpdatedAt || nextMap[job.id]?.statusUpdatedAt,
                 scheduledInterview: matchCand.scheduledInterview || nextMap[job.id]?.scheduledInterview,
                 recruiterNotes: matchCand.recruiterNotes || nextMap[job.id]?.recruiterNotes,
+                rejectionReason: matchCand.rejectionReason || nextMap[job.id]?.rejectionReason,
                 matchScore: matchCand.matchScore || nextMap[job.id]?.matchScore,
               };
             } else if (candidateEmailsArr.some((e: any) => String(e).toLowerCase().trim() === candEmail)) {
@@ -2142,6 +2147,7 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
           statusUpdatedAt: matchCand?.statusUpdatedAt || storedAppInfo?.statusUpdatedAt,
           scheduledInterview: matchCand?.scheduledInterview || storedAppInfo?.scheduledInterview,
           recruiterNotes: matchCand?.recruiterNotes || storedAppInfo?.recruiterNotes,
+          rejectionReason: matchCand?.rejectionReason || storedAppInfo?.rejectionReason,
           matchScore: matchCand?.matchScore || storedAppInfo?.matchScore,
         };
 

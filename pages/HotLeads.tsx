@@ -1251,6 +1251,7 @@ export default function HotLeads() {
                 statusUpdatedAt: updateData.statusUpdatedAt,
                 scheduledInterview: options?.scheduleDetails || l.scheduledInterview,
                 recruiterNotes: options?.recruiterNotes !== undefined ? options.recruiterNotes : l.recruiterNotes,
+                rejectionReason: options?.rejectionReason !== undefined ? options.rejectionReason : (l as any).rejectionReason,
               }
             : l
         )
@@ -1265,6 +1266,7 @@ export default function HotLeads() {
                 statusUpdatedAt: updateData.statusUpdatedAt,
                 scheduledInterview: options?.scheduleDetails || prev.scheduledInterview,
                 recruiterNotes: options?.recruiterNotes !== undefined ? options.recruiterNotes : prev.recruiterNotes,
+                rejectionReason: options?.rejectionReason !== undefined ? options.rejectionReason : (prev as any).rejectionReason,
               }
             : null
         );
@@ -2846,20 +2848,31 @@ export default function HotLeads() {
                                 const chosen = e.target.value;
                                 if (chosen === (lead.status || 'Under Review')) return;
 
-                                // Open notification prompt modal
-                                setStatusChangePrompt({
-                                  lead,
-                                  targetStatus: chosen,
-                                  previousStatus: lead.status || 'Under Review',
-                                });
-                                setNotifyMode(lead.candidatePhone ? 'both' : 'email');
-                                setStatusPromptNotes('');
-                                if (chosen === 'Interview Scheduled') {
-                                  const today = new Date().toISOString().split('T')[0];
-                                  setStatusPromptDate(today);
-                                  setStatusPromptTime('11:00');
-                                  setStatusPromptMode('Google Meet');
-                                  setStatusPromptLink(lead.interviewLink || '');
+                                if (
+                                  chosen === 'Rejected' ||
+                                  chosen === 'On Hold' ||
+                                  chosen === 'Interview Scheduled'
+                                ) {
+                                  setStatusChangePrompt({
+                                    lead,
+                                    targetStatus: chosen,
+                                    previousStatus: lead.status || 'Under Review',
+                                  });
+                                  setNotifyMode('none');
+                                  setStatusPromptNotes('');
+                                  setStatusPromptReason('');
+                                  if (chosen === 'Interview Scheduled') {
+                                    const today = new Date().toISOString().split('T')[0];
+                                    setStatusPromptDate(today);
+                                    setStatusPromptTime('11:00');
+                                    setStatusPromptMode('Google Meet');
+                                    setStatusPromptLink(lead.interviewLink || '');
+                                  }
+                                } else {
+                                  void handleUpdateStatus(lead, chosen, {
+                                    notifyByEmail: false,
+                                    notifyByWhatsApp: false,
+                                  });
                                 }
                               }}
                               className={`geist-caption text-xs font-bold rounded-[6px] border px-2.5 py-1 outline-none cursor-pointer transition-colors ${stageConfig.color}`}
@@ -3735,7 +3748,7 @@ export default function HotLeads() {
                     Update Candidate Status
                   </h3>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Choose whether to notify via WhatsApp, Email, or update silently
+                    Update ATS pipeline stage
                   </p>
                 </div>
               </div>
@@ -3865,158 +3878,6 @@ export default function HotLeads() {
                 </div>
               )}
 
-              {/* Notification Channel Selection Cards */}
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-2">
-                  Select Notification Option
-                </label>
-                <div className="grid grid-cols-1 gap-2">
-                  {/* 1. WhatsApp & Email (Both) */}
-                  <div
-                    onClick={() => setNotifyMode('both')}
-                    className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                      notifyMode === 'both'
-                        ? 'border-emerald-500 bg-emerald-500/10 shadow-sm'
-                        : 'border-gray-200 dark:border-white/[0.08] hover:border-gray-300 dark:hover:border-white/[0.15] bg-gray-50/50 dark:bg-white/[0.02]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`size-8 rounded-lg flex items-center justify-center ${
-                        notifyMode === 'both' ? 'bg-emerald-500 text-white' : 'bg-emerald-500/20 text-emerald-500'
-                      }`}>
-                        <Sparkles size={16} />
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white">
-                            WhatsApp & Email
-                          </span>
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-600 dark:text-emerald-400">
-                            Both Channels
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                          Dispatches WhatsApp template to phone and branded ATS status email
-                        </p>
-                      </div>
-                    </div>
-                    <div className={`size-4 rounded-full border flex items-center justify-center ${
-                      notifyMode === 'both' ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-gray-400 dark:border-white/30'
-                    }`}>
-                      {notifyMode === 'both' && <Check size={10} strokeWidth={3} />}
-                    </div>
-                  </div>
-
-                  {/* 2. WhatsApp Only */}
-                  <div
-                    onClick={() => setNotifyMode('whatsapp')}
-                    className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                      notifyMode === 'whatsapp'
-                        ? 'border-emerald-500 bg-emerald-500/10 shadow-sm'
-                        : 'border-gray-200 dark:border-white/[0.08] hover:border-gray-300 dark:hover:border-white/[0.15] bg-gray-50/50 dark:bg-white/[0.02]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`size-8 rounded-lg flex items-center justify-center ${
-                        notifyMode === 'whatsapp' ? 'bg-emerald-500 text-white' : 'bg-emerald-500/20 text-emerald-500'
-                      }`}>
-                        <MessageCircle size={16} />
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                          WhatsApp Message Only
-                        </span>
-                        <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono">
-                          {statusChangePrompt.lead.candidatePhone || 'No phone number available'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className={`size-4 rounded-full border flex items-center justify-center ${
-                      notifyMode === 'whatsapp' ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-gray-400 dark:border-white/30'
-                    }`}>
-                      {notifyMode === 'whatsapp' && <Check size={10} strokeWidth={3} />}
-                    </div>
-                  </div>
-
-                  {/* 3. Email Only */}
-                  <div
-                    onClick={() => setNotifyMode('email')}
-                    className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                      notifyMode === 'email'
-                        ? 'border-blue-500 bg-blue-500/10 shadow-sm'
-                        : 'border-gray-200 dark:border-white/[0.08] hover:border-gray-300 dark:hover:border-white/[0.15] bg-gray-50/50 dark:bg-white/[0.02]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`size-8 rounded-lg flex items-center justify-center ${
-                        notifyMode === 'email' ? 'bg-blue-500 text-white' : 'bg-blue-500/20 text-blue-500'
-                      }`}>
-                        <Mail size={16} />
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                          Email Notification Only
-                        </span>
-                        <p className="text-[11px] text-gray-500 dark:text-gray-400 font-mono">
-                          {statusChangePrompt.lead.candidateEmail}
-                        </p>
-                      </div>
-                    </div>
-                    <div className={`size-4 rounded-full border flex items-center justify-center ${
-                      notifyMode === 'email' ? 'border-blue-500 bg-blue-500 text-white' : 'border-gray-400 dark:border-white/30'
-                    }`}>
-                      {notifyMode === 'email' && <Check size={10} strokeWidth={3} />}
-                    </div>
-                  </div>
-
-                  {/* 4. No Notify (Update Silently) */}
-                  <div
-                    onClick={() => setNotifyMode('none')}
-                    className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
-                      notifyMode === 'none'
-                        ? 'border-gray-400 dark:border-white/40 bg-gray-200/50 dark:bg-white/[0.07] shadow-sm'
-                        : 'border-gray-200 dark:border-white/[0.08] hover:border-gray-300 dark:hover:border-white/[0.15] bg-gray-50/50 dark:bg-white/[0.02]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`size-8 rounded-lg flex items-center justify-center ${
-                        notifyMode === 'none' ? 'bg-gray-700 dark:bg-white/20 text-white' : 'bg-gray-200 dark:bg-white/10 text-gray-500'
-                      }`}>
-                        <BellOff size={16} />
-                      </div>
-                      <div>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">
-                          No Notification (Update Silently)
-                        </span>
-                        <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                          Update ATS pipeline stage in database without sending any notifications
-                        </p>
-                      </div>
-                    </div>
-                    <div className={`size-4 rounded-full border flex items-center justify-center ${
-                      notifyMode === 'none' ? 'border-gray-600 dark:border-white bg-gray-700 dark:bg-white text-white dark:text-black' : 'border-gray-400 dark:border-white/30'
-                    }`}>
-                      {notifyMode === 'none' && <Check size={10} strokeWidth={3} />}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Optional Recruiter Notes */}
-              {notifyMode !== 'none' && (
-                <div>
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-1">
-                    Add Personal Note (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={statusPromptNotes}
-                    onChange={(e) => setStatusPromptNotes(e.target.value)}
-                    placeholder="e.g. Please bring an updated copy of your portfolio..."
-                    className="w-full text-xs px-3 py-2 rounded-lg border border-gray-300 dark:border-white/[0.12] bg-white dark:bg-[#111] text-slate-900 dark:text-white outline-none focus:border-emerald-500"
-                  />
-                </div>
-              )}
             </div>
 
             {/* Footer Actions */}
@@ -4029,47 +3890,19 @@ export default function HotLeads() {
                 Cancel
               </button>
 
-              <div className="flex items-center gap-2">
-                {notifyMode !== 'none' && (
-                  <button
-                    type="button"
-                    onClick={() => handleConfirmStatusChange('none')}
-                    disabled={isUpdatingStatus}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 dark:border-white/[0.12] text-xs font-semibold text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/[0.05] transition-colors cursor-pointer"
-                  >
-                    <BellOff size={13} />
-                    <span>No Notify</span>
-                  </button>
+              <button
+                type="button"
+                onClick={() => handleConfirmStatusChange('none')}
+                disabled={isUpdatingStatus}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold text-white bg-[#111215] hover:bg-[#202227] transition-all shadow-md cursor-pointer disabled:opacity-50"
+              >
+                {isUpdatingStatus ? (
+                  <RotateCw size={13} className="animate-spin" />
+                ) : (
+                  <Check size={13} />
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => handleConfirmStatusChange()}
-                  disabled={isUpdatingStatus}
-                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold text-white transition-all shadow-md cursor-pointer disabled:opacity-50 ${
-                    notifyMode === 'none'
-                      ? 'bg-slate-800 dark:bg-white/20 hover:bg-slate-700'
-                      : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/20'
-                  }`}
-                >
-                  {isUpdatingStatus ? (
-                    <RotateCw size={13} className="animate-spin" />
-                  ) : notifyMode === 'none' ? (
-                    <Check size={13} />
-                  ) : (
-                    <Send size={13} />
-                  )}
-                  <span>
-                    {notifyMode === 'none'
-                      ? 'Update Status (No Notify)'
-                      : notifyMode === 'both'
-                      ? 'Notify (WhatsApp & Email)'
-                      : notifyMode === 'whatsapp'
-                      ? 'Notify via WhatsApp'
-                      : 'Notify via Email'}
-                  </span>
-                </button>
-              </div>
+                <span>Update Status</span>
+              </button>
             </div>
           </div>
         </div>

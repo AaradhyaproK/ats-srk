@@ -783,23 +783,67 @@ export const generateInterviewCallLetterPdf = (
     compress: true,
   });
 
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const margin = 16;
+  const pageWidth = doc.internal.pageSize.getWidth(); // 210mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 297mm
+  const margin = 14;
   const contentWidth = pageWidth - margin * 2;
+
+  // Outer Executive Page Frame
+  doc.setDrawColor(214, 218, 206);
+  doc.setLineWidth(0.5);
+  doc.rect(8, 8, pageWidth - 16, pageHeight - 16);
+
+  // Top Accent Bars
+  doc.setFillColor(17, 18, 21);
+  doc.rect(8, 8, pageWidth - 16, 3.2, 'F');
+  doc.setFillColor(212, 248, 44);
+  doc.rect(8, 11.2, pageWidth - 16, 1.1, 'F');
+
   let y = 18;
 
-  // Header Banner
-  doc.setFillColor(17, 18, 21);
-  doc.rect(margin, y - 6, contentWidth, 24, 'F');
-  doc.setTextColor(212, 248, 44);
+  // Letterhead: SRK Crown Logo (Left) + Company Info (Right)
+  try {
+    const logoW = 30;
+    const logoH = logoW / SRK_LOGO_ASPECT_RATIO;
+    doc.addImage(SRK_LOGO_PNG_DATA_URL, 'PNG', margin, y, logoW, logoH, undefined, 'FAST');
+  } catch {
+    doc.setTextColor(17, 18, 21);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(22);
+    doc.text('SRK', margin + 12, y + 10, { align: 'center' });
+  }
+
+  const headerTextX = margin + 35;
+  doc.setTextColor(17, 18, 21);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text('SRK Training Centre & Job Placement', pageWidth / 2, y + 3, { align: 'center' });
-  doc.setTextColor(255, 255, 255);
+  doc.setFontSize(16.5);
+  doc.text('SRK Placement & Multiservices', headerTextX, y + 4.5);
+
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.text('OFFICIAL INTERVIEW CALL LETTER', pageWidth / 2, y + 11, { align: 'center' });
-  y += 26;
+  doc.setFontSize(7.8);
+  doc.setTextColor(87, 90, 81);
+  doc.text(
+    '609, 6th Floor, Vraj Capital, above Bank of India, Near GP Sweets, Pathardi Phata, Nashik - 422 010',
+    headerTextX,
+    y + 9.5
+  );
+  doc.text(
+    'Mob.: 9767796660, 9604967666, 9604301646  |  Email: srkmultiservices2021@gmail.com',
+    headerTextX,
+    y + 13.8
+  );
+
+  y += 20;
+
+  // Official Call Letter Banner
+  doc.setFillColor(17, 18, 21);
+  doc.roundedRect(margin, y, contentWidth, 10.5, 2, 2, 'F');
+  doc.setFillColor(212, 248, 44);
+  doc.circle(margin + 6, y + 5.25, 1.4, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.text('OFFICIAL INTERVIEW CALL LETTER', margin + 10, y + 6.7);
 
   const sched = application?.scheduledInterview || {};
   const issueDate = new Date().toLocaleDateString('en-IN', {
@@ -811,88 +855,221 @@ export const generateInterviewCallLetterPdf = (
     ? `CALL-${String(candidate.enrollmentNumber).replace(/[^A-Z0-9-]/gi, '')}`
     : `CALL-${String(application?.id || candidate?.id || '0001').slice(-6).toUpperCase()}`;
 
-  doc.setTextColor(17, 18, 21);
+  doc.setTextColor(212, 248, 44);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.text(`Ref No: ${refNo}`, margin, y);
-  doc.text(`Issued On: ${issueDate}`, pageWidth - margin, y, { align: 'right' });
-  y += 7;
+  doc.setFontSize(8.5);
+  doc.text(`Ref: ${refNo}`, pageWidth - margin - 4, y + 6.6, { align: 'right' });
 
-  doc.setDrawColor(200, 204, 196);
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 9;
+  y += 15;
 
-  // Greeting
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10.5);
+  // Metadata Strip
+  doc.setFillColor(248, 249, 245);
+  doc.setDrawColor(228, 231, 220);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(margin, y, contentWidth, 9, 1.5, 1.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(17, 18, 21);
+  doc.text(`Enrollment / ID: ${String(candidate?.enrollmentNumber || 'N/A')}`, margin + 4, y + 5.8);
+  doc.text(`Issued On: ${issueDate}`, pageWidth - margin - 4, y + 5.8, { align: 'right' });
+
+  y += 15;
+
+  // Greeting & Intro
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(17, 18, 21);
   doc.text(`Dear ${String(candidate?.name || 'Candidate')},`, margin, y);
   y += 6;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.8);
+  doc.setTextColor(55, 58, 52);
   const introText = `Congratulations! You have been shortlisted and invited for an interview for the position of ${String(
     application?.jobTitle || 'Role'
-  )}${application?.companyName ? ` at ${application.companyName}` : ''}. Please find your interview schedule and contact details below:`;
+  )}${application?.companyName ? ` at ${application.companyName}` : ''}. Please review your official interview schedule and reporting details below:`;
   const introLines = doc.splitTextToSize(introText, contentWidth);
   doc.text(introLines, margin, y);
-  y += introLines.length * 5.2 + 5;
+  y += introLines.length * 4.8 + 6;
 
-  // Details Box
-  const addRow = (label: string, value: string) => {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.5);
-    doc.setTextColor(90, 95, 88);
-    doc.text(label, margin + 4, y);
+  // Helper to render a styled Section Card with auto-calculated height
+  const renderSectionCard = (
+    title: string,
+    rows: Array<{ label: string; value: string; accent?: boolean }>
+  ) => {
+    const labelColW = 46;
+    const valColW = contentWidth - labelColW - 10;
+    const prepared = rows.map((r) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      const valLines = doc.splitTextToSize(r.value || '—', valColW);
+      const rowH = Math.max(7.2, valLines.length * 4.6 + 2.6);
+      return { ...r, valLines, rowH };
+    });
+
+    const cardHeaderH = 8.5;
+    const bodyPadTop = 4;
+    const bodyPadBottom = 3;
+    const totalBodyH = prepared.reduce((sum, r) => sum + r.rowH, 0);
+    const cardH = cardHeaderH + bodyPadTop + totalBodyH + bodyPadBottom;
+
+    // Card Container
+    doc.setFillColor(252, 251, 247);
+    doc.setDrawColor(228, 231, 220);
+    doc.setLineWidth(0.4);
+    doc.roundedRect(margin, y, contentWidth, cardH, 2.5, 2.5, 'FD');
+
+    // Card Header Strip
+    doc.setFillColor(242, 244, 236);
+    doc.roundedRect(margin, y, contentWidth, cardHeaderH, 2.5, 2.5, 'F');
+    doc.rect(margin, y + cardHeaderH - 2.5, contentWidth, 2.5, 'F');
+    doc.setDrawColor(228, 231, 220);
+    doc.line(margin, y + cardHeaderH, margin + contentWidth, y + cardHeaderH);
+
     doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
     doc.setTextColor(17, 18, 21);
-    const valLines = doc.splitTextToSize(value || '—', contentWidth - 56);
-    doc.text(valLines, margin + 52, y);
-    y += Math.max(7.5, valLines.length * 5 + 2.5);
+    doc.text(title.toUpperCase(), margin + 4.5, y + 5.7);
+
+    let rowY = y + cardHeaderH + bodyPadTop + 2.5;
+    prepared.forEach((row, idx) => {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9);
+      doc.setTextColor(100, 104, 96);
+      doc.text(row.label, margin + 4.5, rowY);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      if (row.accent) {
+        doc.setTextColor(5, 120, 85);
+      } else {
+        doc.setTextColor(17, 18, 21);
+      }
+      doc.text(row.valLines, margin + 4.5 + labelColW, rowY);
+
+      if (idx < prepared.length - 1) {
+        doc.setDrawColor(238, 240, 233);
+        doc.setLineWidth(0.25);
+        doc.line(margin + 4, rowY + row.rowH - 4.4, margin + contentWidth - 4, rowY + row.rowH - 4.4);
+      }
+      rowY += row.rowH;
+    });
+
+    y += cardH + 6;
   };
 
-  doc.setFillColor(248, 249, 245);
-  doc.roundedRect(margin, y - 4, contentWidth, sched.googleMapsUrl ? 104 : 92, 3, 3, 'F');
-  y += 3;
+  // Section 1: Candidate & Position Details
+  renderSectionCard('Candidate & Position Details', [
+    { label: 'Candidate Name', value: String(candidate?.name || 'Candidate') },
+    { label: 'Job Role', value: String(application?.jobTitle || '—') },
+    { label: 'Company / Client', value: String(application?.companyName || 'Hiring Partner') },
+  ]);
 
-  addRow('Enrollment ID:', String(candidate?.enrollmentNumber || 'N/A'));
-  addRow('Candidate Name:', String(candidate?.name || 'Candidate'));
-  addRow('Job Role:', String(application?.jobTitle || '—'));
-  addRow('Company:', String(application?.companyName || 'Hiring Partner'));
-  addRow('Interview Date:', String(sched.date || 'To be confirmed'));
-  addRow('Interview Time:', String(sched.time || 'To be confirmed'));
-  addRow('Location / Venue:', String(sched.location || (sched.link ? 'Online (Video Call)' : 'To be confirmed')));
+  // Section 2: Interview Schedule & Venue
+  const scheduleRows: Array<{ label: string; value: string; accent?: boolean }> = [
+    { label: 'Interview Date', value: String(sched.date || 'To be confirmed'), accent: true },
+    { label: 'Interview Time', value: String(sched.time || 'To be confirmed'), accent: true },
+    { label: 'Interview Mode', value: String(sched.mode || (sched.link ? 'Online / Video Call' : 'In-Person')) },
+    {
+      label: 'Location / Venue',
+      value: String(sched.location || (sched.link ? 'Online (Video Call)' : 'To be confirmed')),
+    },
+  ];
   if (sched.googleMapsUrl) {
-    addRow('Google Maps:', String(sched.googleMapsUrl));
+    scheduleRows.push({ label: 'Google Maps Link', value: String(sched.googleMapsUrl) });
   }
   if (sched.link) {
-    addRow('Meeting Link:', String(sched.link));
+    scheduleRows.push({ label: 'Meeting Link', value: String(sched.link) });
   }
-  addRow('Contact Person:', String(sched.contactPerson || sched.interviewer || 'HR / Placement Desk'));
-  addRow('Contact Number:', String(sched.contactNumber || '—'));
-
-  y += 6;
-  if (sched.notes) {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(17, 18, 21);
-    doc.text('Instructions & Notes:', margin, y);
-    y += 5;
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(70, 75, 70);
-    const noteLines = doc.splitTextToSize(String(sched.notes), contentWidth);
-    doc.text(noteLines, margin, y);
-    y += noteLines.length * 5 + 6;
-  }
-
-  doc.setDrawColor(220, 224, 216);
-  doc.line(margin, y, pageWidth - margin, y);
-  y += 7;
-
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(8.5);
-  doc.setTextColor(90, 95, 88);
-  doc.text(
-    'Please carry a printed or digital copy of this Call Letter, your updated resume, and a valid government ID proof.',
-    margin,
-    y
+  scheduleRows.push(
+    { label: 'Contact Person', value: String(sched.contactPerson || sched.interviewer || 'HR / Placement Desk') },
+    { label: 'Contact Number', value: String(sched.contactNumber || '—') }
   );
+
+  renderSectionCard('Interview Schedule & Reporting Details', scheduleRows);
+
+  // Instructions & Notes Box
+  const checklistItems = [
+    'Carry a printed or digital copy of this Official Call Letter.',
+    'Bring 2 copies of your updated resume and a valid Government Photo ID proof.',
+    'Report at the venue / join the link at least 15 minutes prior to the scheduled time.',
+  ];
+  if (sched.notes) {
+    checklistItems.unshift(`Recruiter Note: ${String(sched.notes)}`);
+  }
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  const wrappedNotes = checklistItems.flatMap((item, i) =>
+    doc.splitTextToSize(`${i + 1}. ${item}`, contentWidth - 9)
+  );
+  const notesBoxH = 11 + wrappedNotes.length * 4.4 + 3;
+
+  doc.setFillColor(248, 249, 245);
+  doc.setDrawColor(228, 231, 220);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(margin, y, contentWidth, notesBoxH, 2, 2, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(17, 18, 21);
+  doc.text('IMPORTANT INSTRUCTIONS', margin + 4.5, y + 6);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(70, 74, 68);
+  doc.text(wrappedNotes, margin + 4.5, y + 11.5);
+
+  // Footer Signatory Block (pinned nicely near bottom)
+  const footerY = Math.max(y + notesBoxH + 10, pageHeight - 44);
+  doc.setDrawColor(220, 224, 216);
+  doc.setLineWidth(0.35);
+  doc.line(margin, footerY, pageWidth - margin, footerY);
+
+  // Left footer note
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(100, 104, 96);
+  doc.text('Wishing you the very best for your interview!', margin, footerY + 8);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(17, 18, 21);
+  doc.text('SRK Placement & Multiservices • Nashik', margin, footerY + 13);
+
+  // Right signatory + SRK Verified stamp
+  const sigCenterX = pageWidth - margin - 28;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(17, 18, 21);
+  doc.text('SRK Placement & Multiservices', sigCenterX, footerY + 6, { align: 'center' });
+
+  const sigUrl = String(candidate?.recruiterSignature || application?.recruiterSignature || '').trim();
+  if (sigUrl.startsWith('data:image/')) {
+    try {
+      const imgType = sigUrl.includes('image/jpeg') || sigUrl.includes('image/jpg') ? 'JPEG' : 'PNG';
+      doc.addImage(sigUrl, imgType, sigCenterX - 15, footerY + 7.5, 30, 9.5, undefined, 'FAST');
+    } catch {
+      // ignore invalid image
+    }
+  }
+
+  doc.setDrawColor(80, 84, 78);
+  doc.setLineWidth(0.3);
+  doc.line(sigCenterX - 18, footerY + 18.5, sigCenterX + 18, footerY + 18.5);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(17, 18, 21);
+  doc.text('Authorised signatory', sigCenterX, footerY + 22.5, { align: 'center' });
+
+  // SRK Verified Badge
+  doc.setDrawColor(5, 150, 105);
+  doc.setFillColor(236, 253, 245);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(sigCenterX - 16, footerY + 24.5, 32, 5.2, 1.3, 1.3, 'FD');
+  doc.setTextColor(5, 150, 105);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7);
+  doc.text('SRK VERIFIED', sigCenterX, footerY + 28.1, { align: 'center' });
 
   return doc.output('blob');
 };
