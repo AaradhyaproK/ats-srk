@@ -6,7 +6,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { ExternalLink, Sparkles, Building2, Check, X } from 'lucide-react';
 import { LocationCityInput } from '../components/LocationCityInput';
-import { EDUCATION_QUALIFICATIONS, EDUCATION_SPECIALIZATIONS, EducationQualification } from '../data/allEducationDegrees';
+import {
+  EDUCATION_QUALIFICATIONS,
+  EDUCATION_SPECIALIZATIONS,
+  EducationQualification,
+  getAllEducationQualifications,
+  getEducationSpecializationsFor,
+} from '../data/allEducationDegrees';
 import { resolveStrictListedCity } from '../data/maharashtraCities';
 import { parseJobDescriptionText, ParsedJdResult } from '../services/geminiService';
 import { extractSkillSignals } from '../services/resumeService';
@@ -190,6 +196,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
     experience: 0,
     difficulty: 'Easy',
     location: '',
+    locationArea: '',
     city: '',
     salaryRange: '',
     genderRequirement: 'Any',
@@ -483,6 +490,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
             experience: sourceData.experience ?? 0,
             difficulty: sourceData.difficulty || 'Easy',
             location: formatStringValue(sourceData.location || ''),
+            locationArea: formatStringValue(sourceData.locationArea || ''),
             city: formatStringValue(sourceData.city || sourceData.location || ''),
             salaryRange: formatStringValue(sourceData.salaryRange || sourceData.salary || ''),
             genderRequirement: sourceData.genderRequirement || sourceData.gender || 'Any',
@@ -688,6 +696,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
         maxExperience: maxExp,
         experience: expString,
         location: formData.location,
+        locationArea: formData.locationArea,
         city: formData.city || formData.location,
         salaryRange: formData.salaryRange,
         salary: formData.salaryRange,
@@ -733,6 +742,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
         education: formData.qualifications,
         qualification: formData.qualifications,
         location: formData.location,
+        locationArea: formData.locationArea,
         city: formData.city || formData.location,
         salaryRange: formData.salaryRange,
         salary: formData.salaryRange,
@@ -1138,6 +1148,18 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
                   </div>
 
                   <div>
+                    <label className={labelClass}>Exact Location / Area</label>
+                    <input
+                      name="locationArea"
+                      type="text"
+                      className={inputClass}
+                      value={formData.locationArea}
+                      onChange={handleFormChange}
+                      placeholder="e.g. MIDC Ambad, Satpur, Hinjewadi Phase 2"
+                    />
+                  </div>
+
+                  <div>
                     <label className={labelClass}>Salary / Compensation <span className="text-red-500 dark:text-red-400">*</span></label>
                     <input
                       name="salaryRange"
@@ -1188,7 +1210,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
                           onChange={(e) => setSelectedQualForEdu(e.target.value)}
                         >
                           <option value="">-- Select Qualification Category --</option>
-                          {EDUCATION_QUALIFICATIONS.map((qual) => (
+                          {getAllEducationQualifications().map((qual) => (
                             <option key={qual} value={qual}>{qual}</option>
                           ))}
                         </select>
@@ -1214,10 +1236,7 @@ export const EditJob: React.FC<EditJobModalProps> = ({ jobId: propJobId, onClose
                           {selectedQualForEdu && (
                             <option value={`Any ${selectedQualForEdu}`}>Any {selectedQualForEdu} (All)</option>
                           )}
-                          {(selectedQualForEdu && EDUCATION_SPECIALIZATIONS[selectedQualForEdu as EducationQualification]
-                            ? EDUCATION_SPECIALIZATIONS[selectedQualForEdu as EducationQualification]
-                            : []
-                          ).map((spec) => (
+                          {getEducationSpecializationsFor(selectedQualForEdu).map((spec) => (
                             <option key={spec} value={spec}>{spec}</option>
                           ))}
                         </select>

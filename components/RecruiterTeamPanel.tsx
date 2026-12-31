@@ -7,7 +7,13 @@ import { useAuth } from '../context/AuthContext';
 import { useMessageBox } from './MessageBox';
 import { subscribeTeamAuditLogs, logTeamActivity } from '../services/auditService';
 import { AuditLog, UserProfile } from '../types';
-import { Users, UserPlus, Shield, Activity, Clock, CheckCircle2, AlertCircle, X, Sparkles, Briefcase, Mail, Phone, Key } from 'lucide-react';
+import {
+  RECRUITER_FEATURE_PERMISSIONS,
+  DEFAULT_SUB_RECRUITER_PERMISSIONS,
+  RecruiterPermissionKey,
+  isPrimaryRecruiter,
+} from '../utils/recruiterPermissions';
+import { Users, UserPlus, Shield, Activity, Clock, CheckCircle2, AlertCircle, X, Sparkles, Briefcase, Mail, Phone, Key, PenTool, Upload, Trash2, Edit, BadgeCheck } from 'lucide-react';
 
 export const RecruiterTeamPanel: React.FC = () => {
   const { user, userProfile } = useAuth();
@@ -25,12 +31,16 @@ export const RecruiterTeamPanel: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [designation, setDesignation] = useState('Sub-Recruiter');
-  const [subWaSessionId, setSubWaSessionId] = useState('');
-  const [subWaPasscode, setSubWaPasscode] = useState('');
+  const [subPermissions, setSubPermissions] = useState<Record<RecruiterPermissionKey, boolean>>({
+    ...DEFAULT_SUB_RECRUITER_PERMISSIONS,
+  });
+  const [subSignature, setSubSignature] = useState('');
+  const [editingMember, setEditingMember] = useState<UserProfile | null>(null);
+  const [savingMemberEdit, setSavingMemberEdit] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const primaryUid = userProfile?.parentRecruiterId || userProfile?.teamId || user?.uid || '';
-  const isPrimary = !userProfile?.parentRecruiterId && !(userProfile as any)?.isSubRecruiter && userProfile?.role !== 'sub_recruiter';
+  const isPrimary = isPrimaryRecruiter(userProfile);
 
   // Team & Audit Logs should ONLY be visible to the main recruiter (Primary Owner), NOT sub-recruiters
   if (!isPrimary) {
@@ -121,9 +131,9 @@ export const RecruiterTeamPanel: React.FC = () => {
         isSecondary: true,
         parentRecruiterId: primaryUid,
         teamId: primaryUid,
-        designation: designation.trim() || 'Secondary Recruiter',
-        whatsappSessionId: subWaSessionId.trim(),
-        whatsappSessionPasscode: subWaPasscode.trim(),
+        designation: 'Sub-Recruiter',
+        recruiterSignature: subSignature || '',
+        permissions: subPermissions,
         adminVerified: true,
         createdAt: serverTimestamp()
       };
@@ -157,6 +167,8 @@ export const RecruiterTeamPanel: React.FC = () => {
       setEmail('');
       setPassword('');
       setDesignation('Sub-Recruiter');
+      setSubPermissions({ ...DEFAULT_SUB_RECRUITER_PERMISSIONS });
+      setSubSignature('');
     } catch (err: any) {
       console.error('[Add Sub-Recruiter Error]', err);
       setError(err.message || 'Failed to create secondary recruiter account.');
@@ -169,6 +181,87 @@ export const RecruiterTeamPanel: React.FC = () => {
   };
 
   const [searchQuery, setSearchQuery] = useState('');
+
+  const handleSignatureImageSelect = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    onLoaded: (dataUrl: string) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      messageBox.showError('Please upload a PNG, JPG, or WebP signature image.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 420;
+        const maxH = 140;
+        const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
+        const w = Math.max(1, Math.round(img.width * ratio));
+        const h = Math.max(1, Math.round(img.height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        onLoaded(canvas.toDataURL('image/png'));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const openEditMemberModal = (member: UserProfile) => {
+    const existingPerms = member.permissions || {};
+    const resolvedPerms: Record<RecruiterPermissionKey, boolean> = { ...DEFAULT_SUB_RECRUITER_PERMISSIONS };
+    if (member.permissions && typeof member.permissions === 'object') {
+      RECRUITER_FEATURE_PERMISSIONS.forEach((f) => {
+        resolvedPerms[f.key] = Boolean(existingPerms[f.key]);
+      });
+    }
+    setSubPermissions(resolvedPerms);
+    setSubSignature(member.recruiterSignature || '');
+    setEditingMember(member);
+  };
+
+  const handleSaveMemberEdit = async () => {
+    if (!editingMember) return;
+    setSavingMemberEdit(true);
+    try {
+      const updatePayload = {
+        permissions: subPermissions,
+        recruiterSignature: subSignature || '',
+        updatedAt: serverTimestamp(),
+      };
+      await Promise.all([
+        setDoc(doc(db, 'users', editingMember.uid), updatePayload, { merge: true }),
+        setDoc(doc(db, 'profiles', editingMember.uid), updatePayload, { merge: true }),
+      ]);
+      await logTeamActivity(
+        primaryUid,
+        'secondary_recruiter_updated',
+        `Updated feature permissions & signature for "${editingMember.name || editingMember.email}"`,
+        {
+          uid: user?.uid || '',
+          name: userProfile?.name || user?.email || 'Primary Recruiter',
+          email: user?.email || '',
+          role: 'recruiter',
+          designation: 'Primary Recruiter',
+        }
+      );
+      messageBox.showSuccess(`Updated access permissions and signature for ${editingMember.name || editingMember.email}.`);
+      setEditingMember(null);
+    } catch (err: any) {
+      messageBox.showError(err?.message || 'Failed to update sub-recruiter.');
+    } finally {
+      setSavingMemberEdit(false);
+    }
+  };
 
   // Filtered lists
   const filteredMembers = teamMembers.filter((m) => {
@@ -262,11 +355,11 @@ export const RecruiterTeamPanel: React.FC = () => {
             </button>
             <button
               onClick={() => setActiveTab('audit')}
-              className={`flex items-center gap-1.5 px-3 h-full rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 h-full rounded-full text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                 activeTab === 'audit' ? 'bg-[#111215] text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
               }`}
             >
-              <Activity size={13} className="shrink-0" /> Audit Trail
+              <Activity size={13} className="shrink-0" /> Activity Logs
             </button>
           </div>
 
@@ -337,9 +430,43 @@ export const RecruiterTeamPanel: React.FC = () => {
                         </span>
                       </td>
                       <td className="px-5 py-3.5 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1.5 text-xs text-[#575A51]">
-                          <CheckCircle2 size={13} className="text-[#8FB305]" /> Shared Pipeline Access
-                        </span>
+                        {isOwner ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-[#575A51]">
+                            <CheckCircle2 size={13} className="text-[#8FB305]" /> Full Main Recruiter Access
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {(() => {
+                              const perms = member.permissions;
+                              const enabledCount = perms
+                                ? RECRUITER_FEATURE_PERMISSIONS.filter((p) => Boolean(perms[p.key])).length
+                                : RECRUITER_FEATURE_PERMISSIONS.length;
+                              return (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F8F9F5] border border-[#E4E7DC] text-[11px] font-semibold text-[#111215]">
+                                  <CheckCircle2 size={12} className="text-[#8FB305]" />
+                                  {enabledCount}/{RECRUITER_FEATURE_PERMISSIONS.length} Features
+                                </span>
+                              );
+                            })()}
+                            {member.recruiterSignature ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                                <BadgeCheck size={11} /> Sign Ready
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-700">
+                                No Sign
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openEditMemberModal(member)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#E4E7DC] bg-white hover:bg-[#F8F9F5] text-[11px] font-semibold text-[#111215] cursor-pointer transition-colors"
+                            >
+                              <Edit size={11} />
+                              <span>Edit Access &amp; Sign</span>
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -453,11 +580,11 @@ export const RecruiterTeamPanel: React.FC = () => {
 
       {/* MODAL: ADD SECONDARY RECRUITER */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="max-w-md w-full rounded-3xl border border-[#E4E7DC] bg-white p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="max-w-2xl w-full rounded-3xl border border-[#E4E7DC] bg-white p-6 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[#E4E7DC] pb-4">
               <h3 className="text-base font-bold text-[#111215] flex items-center gap-2">
-                <UserPlus className="text-[#8FB305]" size={18} /> Add Secondary Recruiter
+                <UserPlus className="text-[#8FB305]" size={18} /> Create Sub-Recruiter Account
               </h3>
               <button 
                 onClick={() => setShowAddModal(false)}
@@ -474,125 +601,314 @@ export const RecruiterTeamPanel: React.FC = () => {
               </div>
             )}
 
-            <form onSubmit={handleAddSubRecruiter} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-[#111215] mb-1">Full Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Sarah Jenkins"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3.5 py-2.5 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#111215] mb-1">Designation / Role Title</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Technical Hiring Lead, Sub-Recruiter"
-                  value={designation}
-                  onChange={(e) => setDesignation(e.target.value)}
-                  className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3.5 py-2.5 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#111215] mb-1">Login Email</label>
-                <div className="relative">
-                  <Mail className="absolute left-3.5 top-3 h-4 w-4 text-[#73766C]" />
+            <form onSubmit={handleAddSubRecruiter} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-[#111215] mb-1">Full Name *</label>
                   <input
-                    type="email"
-                    placeholder="sarah@company.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] pl-10 pr-3.5 py-2.5 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
+                    type="text"
+                    placeholder="e.g. Sarah Jenkins"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3.5 py-2.5 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
                     required
                   />
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-[#111215] mb-1">Password</label>
-                <div className="relative">
-                  <Key className="absolute left-3.5 top-3 h-4 w-4 text-[#73766C]" />
+                <div>
+                  <label className="block text-xs font-semibold text-[#111215] mb-1">Designation / Role Title</label>
                   <input
-                    type="password"
-                    placeholder="At least 6 characters"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] pl-10 pr-3.5 py-2.5 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
-                    required
+                    type="text"
+                    value="Sub-Recruiter"
+                    readOnly
+                    disabled
+                    className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3.5 py-2.5 text-xs font-semibold text-[#575A51] cursor-not-allowed"
                   />
                 </div>
-              </div>
 
-              <div className="border-t border-[#E4E7DC] pt-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="text-xs font-semibold text-[#111215] flex items-center gap-1.5">
-                    <Phone size={14} className="text-[#8FB305]" /> WhatsApp Credentials (Optional)
-                  </div>
-                  <a
-                    href="https://whatsapp-serverless.vercel.app/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-[#575A51] hover:text-[#111215] underline font-medium transition-colors"
-                  >
-                    Open API Site ↗
-                  </a>
-                </div>
-
-                <div className="p-3 rounded-xl bg-[#F8F9F5] border border-[#E4E7DC] text-xs text-[#575A51] space-y-1">
-                  <div className="font-semibold text-[#111215]">
-                    Steps to connect WhatsApp:
-                  </div>
-                  <ol className="list-decimal list-inside space-y-0.5 text-[#73766C]">
-                    <li>Open WhatsApp integration in your profile or layout modal</li>
-                    <li>Scan the QR code with WhatsApp on your phone (Linked Devices)</li>
-                  </ol>
-                </div>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#73766C] mb-1">WhatsApp Session ID</label>
+                <div>
+                  <label className="block text-xs font-semibold text-[#111215] mb-1">Login Email *</label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-3 h-4 w-4 text-[#73766C]" />
                     <input
-                      type="text"
-                      placeholder="e.g. aa"
-                      value={subWaSessionId}
-                      onChange={(e) => setSubWaSessionId(e.target.value)}
-                      className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 py-2 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
+                      type="email"
+                      placeholder="sarah@company.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] pl-10 pr-3.5 py-2.5 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
+                      required
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#73766C] mb-1">Passcode</label>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#111215] mb-1">Password *</label>
+                  <div className="relative">
+                    <Key className="absolute left-3.5 top-3 h-4 w-4 text-[#73766C]" />
                     <input
                       type="password"
-                      placeholder="e.g. ."
-                      value={subWaPasscode}
-                      onChange={(e) => setSubWaPasscode(e.target.value)}
-                      className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 py-2 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
+                      placeholder="At least 6 characters"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] pl-10 pr-3.5 py-2.5 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white focus:outline-none transition-colors"
+                      required
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* Feature & Page Access Checkboxes */}
+              <div className="border-t border-[#E4E7DC] pt-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-[#111215] flex items-center gap-1.5">
+                    <Shield size={14} className="text-[#8FB305]" />
+                    <span>Allowed Pages &amp; Features</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setSubPermissions({ ...DEFAULT_SUB_RECRUITER_PERMISSIONS })}
+                      className="font-semibold text-emerald-700 hover:underline cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <span className="text-[#D5D9CC]">•</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cleared = {} as Record<RecruiterPermissionKey, boolean>;
+                        RECRUITER_FEATURE_PERMISSIONS.forEach((f) => { cleared[f.key] = false; });
+                        setSubPermissions(cleared);
+                      }}
+                      className="font-semibold text-[#73766C] hover:text-[#111215] hover:underline cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {RECRUITER_FEATURE_PERMISSIONS.map((feat) => {
+                    const checked = Boolean(subPermissions[feat.key]);
+                    return (
+                      <label
+                        key={feat.key}
+                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                          checked
+                            ? 'border-[#111215] bg-[#FCFBF7]'
+                            : 'border-[#E4E7DC] bg-[#F8F9F5]/50 opacity-75'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setSubPermissions((prev) => ({ ...prev, [feat.key]: e.target.checked }))
+                          }
+                          className="mt-0.5 h-4 w-4 rounded accent-[#111215] cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#111215]">{feat.label}</div>
+                          <div className="text-[10px] text-[#73766C] leading-snug">{feat.description}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Sub-Recruiter Signature Upload for Payment Receipts */}
+              <div className="border-t border-[#E4E7DC] pt-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-[#111215] flex items-center gap-1.5">
+                    <PenTool size={14} className="text-[#8FB305]" />
+                    <span>Recruiter Signature (For Payment Receipts)</span>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#111215] text-white text-[11px] font-semibold cursor-pointer hover:bg-[#202227]">
+                    <Upload size={12} className="text-[#D4F82C]" />
+                    <span>Upload Sign</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => handleSignatureImageSelect(e, setSubSignature)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {subSignature ? (
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[#E4E7DC] bg-[#FCFBF7]">
+                    <div className="flex items-center gap-3">
+                      <img src={subSignature} alt="Sub-Recruiter Signature" className="h-10 max-w-[160px] object-contain bg-white rounded border border-[#E4E7DC] px-2" />
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                        <BadgeCheck size={13} /> Will appear on receipts with SRK Verified badge
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSubSignature('')}
+                      className="text-xs font-semibold text-red-600 hover:underline flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 size={12} /> Remove
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#73766C]">
+                    Optional: Upload a PNG/JPG signature image so payment receipts issued by this sub-recruiter carry their signature &amp; SRK Verified stamp.
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="h-9 rounded-full border border-[#E4E7DC] px-4 text-xs font-semibold text-[#575A51] hover:bg-[#F8F9F5] hover:text-[#111215] transition-colors"
+                  className="h-9 rounded-full border border-[#E4E7DC] px-4 text-xs font-semibold text-[#575A51] hover:bg-[#F8F9F5] hover:text-[#111215] transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creating}
-                  className="h-9 rounded-full bg-[#111215] text-white hover:bg-[#202227] px-5 text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50"
+                  className="h-9 rounded-full bg-[#111215] text-white hover:bg-[#202227] px-5 text-xs font-semibold shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                 >
                   {creating ? 'Creating Account...' : 'Create Sub-Recruiter'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT SUB-RECRUITER ACCESS & SIGNATURE */}
+      {editingMember && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="max-w-2xl w-full rounded-3xl border border-[#E4E7DC] bg-white p-6 shadow-2xl space-y-4 my-auto max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#E4E7DC] pb-4">
+              <div>
+                <h3 className="text-base font-bold text-[#111215] flex items-center gap-2">
+                  <Shield className="text-[#8FB305]" size={18} /> Edit Access &amp; Signature
+                </h3>
+                <p className="text-xs text-[#73766C] mt-0.5">
+                  {editingMember.name || 'Sub-Recruiter'} ({editingMember.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingMember(null)}
+                className="text-[#73766C] hover:text-[#111215] transition-colors p-1 rounded-full hover:bg-[#F8F9F5]"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-[#111215]">Allowed Pages &amp; Features</div>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setSubPermissions({ ...DEFAULT_SUB_RECRUITER_PERMISSIONS })}
+                    className="font-semibold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    Select All
+                  </button>
+                  <span className="text-[#D5D9CC]">•</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleared = {} as Record<RecruiterPermissionKey, boolean>;
+                      RECRUITER_FEATURE_PERMISSIONS.forEach((f) => { cleared[f.key] = false; });
+                      setSubPermissions(cleared);
+                    }}
+                    className="font-semibold text-[#73766C] hover:text-[#111215] hover:underline cursor-pointer"
+                  >
+                    Clear All
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {RECRUITER_FEATURE_PERMISSIONS.map((feat) => {
+                  const checked = Boolean(subPermissions[feat.key]);
+                  return (
+                    <label
+                      key={feat.key}
+                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-[#111215] bg-[#FCFBF7]'
+                          : 'border-[#E4E7DC] bg-[#F8F9F5]/50 opacity-75'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setSubPermissions((prev) => ({ ...prev, [feat.key]: e.target.checked }))
+                        }
+                        className="mt-0.5 h-4 w-4 rounded accent-[#111215] cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#111215]">{feat.label}</div>
+                        <div className="text-[10px] text-[#73766C] leading-snug">{feat.description}</div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-[#E4E7DC] pt-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-bold text-[#111215] flex items-center gap-1.5">
+                  <PenTool size={14} className="text-[#8FB305]" />
+                  <span>Recruiter Signature (For Payment Receipts)</span>
+                </div>
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#111215] text-white text-[11px] font-semibold cursor-pointer hover:bg-[#202227]">
+                  <Upload size={12} className="text-[#D4F82C]" />
+                  <span>Upload Sign</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => handleSignatureImageSelect(e, setSubSignature)}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {subSignature ? (
+                <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[#E4E7DC] bg-[#FCFBF7]">
+                  <img src={subSignature} alt="Sub-Recruiter Signature" className="h-10 max-w-[160px] object-contain bg-white rounded border border-[#E4E7DC] px-2" />
+                  <button
+                    type="button"
+                    onClick={() => setSubSignature('')}
+                    className="text-xs font-semibold text-red-600 hover:underline flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 size={12} /> Remove
+                  </button>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#73766C]">No signature uploaded yet.</p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingMember(null)}
+                className="h-9 rounded-full border border-[#E4E7DC] px-4 text-xs font-semibold text-[#575A51] hover:bg-[#F8F9F5] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveMemberEdit}
+                disabled={savingMemberEdit}
+                className="h-9 rounded-full bg-[#111215] text-white hover:bg-[#202227] px-5 text-xs font-semibold shadow-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {savingMemberEdit ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
           </div>
         </div>
       )}

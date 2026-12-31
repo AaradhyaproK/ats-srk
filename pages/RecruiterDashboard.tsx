@@ -29,7 +29,7 @@ import {
 import { useCompanyRateLimits } from '../hooks/useRecruiterRateLimits';
 import { getRateLimitReachedMessage, isRateLimitReached, RateLimitResource } from '../services/rateLimitService';
 import { useMessageBox } from '../components/MessageBox';
-import { RecruiterTeamPanel } from '../components/RecruiterTeamPanel';
+
 import { StackedTileChart } from '../components/StackedTileChart';
 import { isJobStatusActive } from '../services/jobResolutionService';
 
@@ -1241,10 +1241,6 @@ const RecruiterDashboard: React.FC = () => {
         )}
       </section>
 
-      {/* Recruiter Team & Audit Logs Section */}
-      <div className="rounded-3xl border border-[#E4E7DC] bg-white overflow-hidden shadow-xs">
-        <RecruiterTeamPanel />
-      </div>
     </div>
   );
 };

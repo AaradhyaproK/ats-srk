@@ -397,3 +397,113 @@ export function getQualificationForSpecialization(specialization: string): Educa
 }
 
 export { isEducationMatching } from '../utils/educationMatcher';
+
+const CUSTOM_QUALS_KEY = 'srk_custom_edu_quals_v1';
+const CUSTOM_SPECS_KEY = 'srk_custom_edu_specs_v1';
+
+const readJsonStorage = <T>(key: string, fallback: T): T => {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+export function getCustomEducationQualifications(): string[] {
+  const list = readJsonStorage<string[]>(CUSTOM_QUALS_KEY, []);
+  return Array.isArray(list) ? list.filter((s) => typeof s === 'string' && s.trim()) : [];
+}
+
+export function getCustomEducationSpecializationsMap(): Record<string, string[]> {
+  const map = readJsonStorage<Record<string, string[]>>(CUSTOM_SPECS_KEY, {});
+  return map && typeof map === 'object' ? map : {};
+}
+
+export function getAllEducationQualifications(): string[] {
+  const custom = getCustomEducationQualifications();
+  const seen = new Set(EDUCATION_QUALIFICATIONS.map((q) => q.toLowerCase()));
+  const merged: string[] = [...EDUCATION_QUALIFICATIONS];
+  for (const c of custom) {
+    if (!seen.has(c.toLowerCase())) {
+      seen.add(c.toLowerCase());
+      merged.push(c);
+    }
+  }
+  return merged;
+}
+
+export function getEducationSpecializationsFor(qual?: string): string[] {
+  if (!qual) return [];
+  const base = EDUCATION_SPECIALIZATIONS[qual as EducationQualification] || [];
+  const customMap = getCustomEducationSpecializationsMap();
+  const custom = Array.isArray(customMap[qual]) ? customMap[qual] : [];
+  const seen = new Set(base.map((s) => s.toLowerCase()));
+  const merged = [...base];
+  for (const c of custom) {
+    if (c && !seen.has(c.toLowerCase())) {
+      seen.add(c.toLowerCase());
+      merged.push(c);
+    }
+  }
+  return merged;
+}
+
+export function addCustomEducationQualification(newQual: string): string {
+  const clean = newQual.trim();
+  if (!clean) return '';
+  const current = getCustomEducationQualifications();
+  const all = getAllEducationQualifications();
+  if (!all.some((q) => q.toLowerCase() === clean.toLowerCase())) {
+    try {
+      localStorage.setItem(CUSTOM_QUALS_KEY, JSON.stringify([...current, clean]));
+      window.dispatchEvent(new Event('srk-education-updated'));
+    } catch {}
+  }
+  return clean;
+}
+
+export function addCustomEducationSpecialization(qual: string, newSpec: string): string {
+  const cleanQual = qual.trim();
+  const cleanSpec = newSpec.trim();
+  if (!cleanQual || !cleanSpec) return '';
+  const map = getCustomEducationSpecializationsMap();
+  const existing = Array.isArray(map[cleanQual]) ? map[cleanQual] : [];
+  const allForQual = getEducationSpecializationsFor(cleanQual);
+  if (!allForQual.some((s) => s.toLowerCase() === cleanSpec.toLowerCase())) {
+    try {
+      map[cleanQual] = [...existing, cleanSpec];
+      localStorage.setItem(CUSTOM_SPECS_KEY, JSON.stringify(map));
+      window.dispatchEvent(new Event('srk-education-updated'));
+    } catch {}
+  }
+  return cleanSpec;
+}
+
+export function findQualificationForValue(val?: string): string {
+  const clean = (val || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  const allQuals = getAllEducationQualifications();
+  const directQual = allQuals.find((q) => q.toLowerCase() === lower);
+  if (directQual) return directQual;
+
+  for (const q of allQuals) {
+    const specs = getEducationSpecializationsFor(q);
+    if (specs.some((s) => s.toLowerCase() === lower)) {
+      return q;
+    }
+  }
+
+  if (/\bb\.?\s*e\b|\bb\.?\s*tech\b|bachelor of engineering/i.test(lower)) return 'B.Tech / B.E.';
+  if (/\bmba\b|\bpgdm\b/i.test(lower)) return 'MBA / PGDM';
+  if (/\bbca\b|\bmca\b/i.test(lower)) return 'BCA / MCA';
+  if (/\bdiploma\b|\bpolytechnic\b/i.test(lower)) return 'Diploma / Polytechnic';
+  if (/\biti\b/i.test(lower)) return 'ITI / Trade';
+  if (/\b12th\b|\bhsc\b/i.test(lower)) return '12th / HSC';
+  if (/\b10th\b|\bssc\b/i.test(lower)) return '10th / SSC';
+  if (/\bb\.?\s*sc\b|\bb\.?\s*com\b|\bb\.?\s*a\b|\bbba\b|graduate/i.test(lower)) return 'Graduate (B.Sc, B.Com, B.A, BBA)';
+  if (/\bm\.?\s*sc\b|\bm\.?\s*com\b|\bm\.?\s*a\b|post[\s-]*graduate/i.test(lower)) return 'Post-Graduate (M.Sc, M.Com, M.A)';
+  return '';
+}

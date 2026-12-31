@@ -17,6 +17,12 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { useFreeTrial } from '../../hooks/useFreeTrial';
+import { useAuth } from '../../context/AuthContext';
+import {
+  hasRecruiterPermission,
+  isPrimaryRecruiter,
+  RecruiterPermissionKey,
+} from '../../utils/recruiterPermissions';
 
 export type NavItemData = {
   id: string;
@@ -25,6 +31,8 @@ export type NavItemData = {
   href: string;
   badge?: number | string;
   shortcut?: string;
+  permissionKey?: RecruiterPermissionKey;
+  primaryOnly?: boolean;
   match?: (path: string) => boolean;
 };
 
@@ -41,6 +49,7 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'Dashboard',
         icon: LayoutDashboard,
         href: '/recruiter/jobs',
+        permissionKey: 'dashboard',
         match: (path) => path === '/recruiter/jobs',
       },
       {
@@ -48,6 +57,7 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'Post Job',
         icon: PlusCircle,
         href: '/recruiter/interview/create',
+        permissionKey: 'postJob',
         match: (path) => path === '/recruiter/interview/create',
       },
       {
@@ -55,6 +65,7 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'Add Candidate',
         icon: UserPlus,
         href: '/recruiter/add-candidate',
+        permissionKey: 'addCandidate',
         match: (path) => path === '/recruiter/add-candidate',
       },
       {
@@ -62,6 +73,7 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'All Jobs',
         icon: BriefcaseBusiness,
         href: '/recruiter/all-jobs',
+        permissionKey: 'allJobs',
         match: (path) =>
           path === '/recruiter/all-jobs' ||
           path === '/recruiter/interviews' ||
@@ -73,6 +85,7 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'Assessments',
         icon: FileCheck,
         href: '/recruiter/tests',
+        permissionKey: 'assessments',
         match: (path) => path.startsWith('/recruiter/tests'),
       },
       {
@@ -80,6 +93,7 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'Candidate Responses',
         icon: Flame,
         href: '/recruiter/hot-leads',
+        permissionKey: 'candidateResponses',
         match: (path) => path === '/recruiter/hot-leads',
       },
       {
@@ -87,6 +101,7 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'All Candidates',
         icon: Archive,
         href: '/recruiter/resume-dump',
+        permissionKey: 'allCandidates',
         match: (path) => path === '/recruiter/resume-dump',
       },
       {
@@ -94,7 +109,16 @@ const recruiterNavGroups: NavGroupData[] = [
         title: 'Receipts & Consent',
         icon: Receipt,
         href: '/recruiter/candidate-documents',
+        permissionKey: 'receiptsConsent',
         match: (path) => path === '/recruiter/candidate-documents',
+      },
+      {
+        id: 'sub-recruiters',
+        title: 'Sub-Recruiters',
+        icon: Users,
+        href: '/recruiter/team',
+        primaryOnly: true,
+        match: (path) => path === '/recruiter/team',
       },
     ],
   },
@@ -159,6 +183,8 @@ export function DashboardSidebar({
   onNavigate: (href: string) => void;
 }) {
   const { isTrialActive } = useFreeTrial();
+  const { userProfile } = useAuth();
+  const isPrimary = isPrimaryRecruiter(userProfile);
   const handleNavigate = (href: string) => {
     onNavigate(href);
   };
@@ -187,6 +213,8 @@ export function DashboardSidebar({
               )}
               {group.items
                 .filter((item) => isTrialActive || item.id !== 'assessments')
+                .filter((item) => !item.primaryOnly || isPrimary)
+                .filter((item) => !item.permissionKey || hasRecruiterPermission(userProfile, item.permissionKey))
                 .map((item) => (
                 <div key={item.id}>
                   <NavItem item={item} activePath={activePath} onNavigate={handleNavigate} />

@@ -70,6 +70,8 @@ export interface Interview {
     designation?: string;
     whatsappSessionId?: string;
     whatsappSessionPasscode?: string;
+    recruiterSignature?: string;
+    permissions?: Record<string, boolean>;
     customTemplates?: any;
   }
 

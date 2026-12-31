@@ -337,20 +337,8 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
       return;
     }
 
-    // In client portal or blind mode, automatically add candidate's real personal name and tokens to effectiveWordsToRemove
+    // Mask email, phone, web links, and custom words only (keep candidate name visible on resume)
     const effectiveWordsToRemove = [...customWords];
-    const realName = (candidate.realName || candidate.name || '').trim();
-    if (realName && !/^candidate\s*#\d+/i.test(realName)) {
-      if (!effectiveWordsToRemove.some((w) => w.toLowerCase() === realName.toLowerCase())) {
-        effectiveWordsToRemove.push(realName);
-      }
-      const parts = realName.split(/[\s,._-]+/).filter((p: string) => p.length >= 2);
-      parts.forEach((part: string) => {
-        if (!effectiveWordsToRemove.some((w) => w.toLowerCase() === part.toLowerCase())) {
-          effectiveWordsToRemove.push(part);
-        }
-      });
-    }
 
     // Calculate redaction statistics
     const rawContent = `${candidate.email || ''} ${candidate.phone || ''} ${candidate.resumeText || ''}`;

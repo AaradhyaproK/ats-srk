@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  EDUCATION_QUALIFICATIONS,
-  EducationQualification
+  addCustomEducationQualification,
+  addCustomEducationSpecialization,
+  findQualificationForValue,
+  getAllEducationQualifications,
+  getEducationSpecializationsFor,
 } from '../data/allEducationDegrees';
 
 export interface EducationInputProps {
@@ -16,112 +19,203 @@ export interface EducationInputProps {
 export const EducationInput: React.FC<EducationInputProps> = ({
   value,
   onChange,
-  placeholder = "-- Select Education Qualification --",
-  className = "",
+  placeholder = '-- Select Qualification --',
+  className = '',
   selectClassName,
-  showCustomOption = true
+  showCustomOption = true,
 }) => {
-  const [isCustomMode, setIsCustomMode] = useState<boolean>(false);
-  const [customText, setCustomText] = useState<string>('');
+  const [, setRefreshTick] = useState(0);
+  const [selectedQual, setSelectedQual] = useState<string>(() => findQualificationForValue(value));
+  const [addingQual, setAddingQual] = useState(false);
+  const [newQualText, setNewQualText] = useState('');
+  const [addingSpec, setAddingSpec] = useState(false);
+  const [newSpecText, setNewSpecText] = useState('');
 
-  // Check if current value matches one of the standard qualifications
-  const isStandardQual = EDUCATION_QUALIFICATIONS.some(
-    q => q.toLowerCase() === (value || '').trim().toLowerCase()
+  useEffect(() => {
+    const onUpdate = () => setRefreshTick((t) => t + 1);
+    window.addEventListener('srk-education-updated', onUpdate);
+    return () => window.removeEventListener('srk-education-updated', onUpdate);
+  }, []);
+
+  useEffect(() => {
+    const detected = findQualificationForValue(value);
+    if (detected) {
+      setSelectedQual(detected);
+    } else if (!value) {
+      setSelectedQual('');
+    }
+  }, [value]);
+
+  const qualifications = getAllEducationQualifications();
+  const specializations = getEducationSpecializationsFor(selectedQual);
+  const isValueInSpecs = Boolean(
+    value && specializations.some((s) => s.toLowerCase() === value.trim().toLowerCase())
+  );
+  const isValueAQual = Boolean(
+    value && qualifications.some((q) => q.toLowerCase() === value.trim().toLowerCase())
   );
 
-  const defaultSelectClass = "h-9 w-full rounded-[6px] border border-gray-300 dark:border-white/[0.14] bg-white dark:bg-[#050505] px-2.5 text-xs text-slate-900 dark:text-white outline-none focus:border-black dark:focus:border-blue-400 font-medium transition-colors cursor-pointer shadow-xs";
+  const defaultSelectClass =
+    'h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white font-medium transition-colors cursor-pointer';
   const selectStyle = selectClassName || className || defaultSelectClass;
 
-  const handleSelectChange = (val: string) => {
-    if (val === '__custom__') {
-      setIsCustomMode(true);
-      setCustomText(value || '');
+  const handleQualChange = (nextQual: string) => {
+    if (nextQual === '__add_qual__') {
+      setAddingQual(true);
+      setNewQualText('');
       return;
     }
-    setIsCustomMode(false);
-    onChange(val);
+    setAddingQual(false);
+    setSelectedQual(nextQual);
+    onChange(nextQual);
   };
 
-  const handleCustomSubmit = () => {
-    if (customText.trim()) {
-      onChange(customText.trim());
+  const handleSpecChange = (nextSpec: string) => {
+    if (nextSpec === '__add_spec__') {
+      setAddingSpec(true);
+      setNewSpecText('');
+      return;
+    }
+    setAddingSpec(false);
+    if (!nextSpec) {
+      onChange(selectedQual);
+    } else {
+      onChange(nextSpec);
     }
   };
 
-  if (isCustomMode) {
-    return (
-      <div className="w-full flex items-center gap-1.5">
-        <input
-          type="text"
-          value={customText}
-          onChange={(e) => {
-            setCustomText(e.target.value);
-            onChange(e.target.value);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              handleCustomSubmit();
-            }
-          }}
-          placeholder={placeholder || "Type qualification (e.g. B.Tech, Graduate, Diploma)..."}
-          className={selectStyle}
-          autoFocus
-        />
-        <button
-          type="button"
-          onClick={() => {
-            setIsCustomMode(false);
-          }}
-          className="h-9 px-2.5 rounded-[6px] border border-gray-300 dark:border-white/10 bg-gray-100 dark:bg-white/5 hover:bg-gray-200 dark:hover:bg-white/10 text-gray-700 dark:text-gray-300 text-xs font-semibold shrink-0 cursor-pointer transition-colors"
-          title="Back to dropdown options"
-        >
-          Options
-        </button>
-      </div>
-    );
-  }
+  const saveNewQual = () => {
+    const saved = addCustomEducationQualification(newQualText);
+    if (saved) {
+      setSelectedQual(saved);
+      onChange(saved);
+    }
+    setAddingQual(false);
+    setNewQualText('');
+  };
+
+  const saveNewSpec = () => {
+    const targetQual = selectedQual || 'Other / Certification';
+    const saved = addCustomEducationSpecialization(targetQual, newSpecText);
+    if (saved) {
+      if (!selectedQual) setSelectedQual(targetQual);
+      onChange(saved);
+    }
+    setAddingSpec(false);
+    setNewSpecText('');
+  };
 
   return (
-    <div className="w-full relative">
-      <select
-        value={value || ''}
-        onChange={(e) => handleSelectChange(e.target.value)}
-        className={selectStyle}
-      >
-        <option value="" className="bg-white dark:bg-[#111111] text-gray-400">
-          {placeholder}
-        </option>
-
-        {/* If the current value is a custom or existing specific qualification not in standard list, display it */}
-        {value && !isStandardQual && (
-          <option
-            value={value}
-            className="bg-white dark:bg-[#111111] text-emerald-600 dark:text-emerald-400 font-semibold"
+    <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2">
+      {/* 1. Qualification Dropdown */}
+      <div>
+        {addingQual ? (
+          <div className="flex items-center gap-1">
+            <input
+              type="text"
+              value={newQualText}
+              onChange={(e) => setNewQualText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  saveNewQual();
+                }
+              }}
+              placeholder="New qualification..."
+              className={selectStyle}
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={saveNewQual}
+              className="h-9 px-2.5 rounded-xl bg-[#111215] text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+            >
+              Add
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddingQual(false)}
+              className="h-9 px-2 rounded-xl border border-[#E4E7DC] bg-white text-[#575A51] text-[11px] font-semibold shrink-0 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        ) : (
+          <select
+            value={selectedQual}
+            onChange={(e) => handleQualChange(e.target.value)}
+            className={selectStyle}
           >
-            ✓ {value}
-          </option>
+            <option value="">{placeholder}</option>
+            {qualifications.map((qual) => (
+              <option key={qual} value={qual}>
+                {qual}
+              </option>
+            ))}
+            {showCustomOption && (
+              <option value="__add_qual__">+ Add Qualification...</option>
+            )}
+          </select>
         )}
+      </div>
 
-        {EDUCATION_QUALIFICATIONS.map((qual) => (
-          <option
-            key={qual}
-            value={qual}
-            className="bg-white dark:bg-[#111111] text-slate-900 dark:text-white font-medium"
+      {/* 2. Specialization Dropdown */}
+      <div>
+        {addingSpec ? (
+          <div className="flex items-center gap-1">
+            <input
+              type="text"
+              value={newSpecText}
+              onChange={(e) => setNewSpecText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  saveNewSpec();
+                }
+              }}
+              placeholder="New specialization..."
+              className={selectStyle}
+              autoFocus
+            />
+            <button
+              type="button"
+              onClick={saveNewSpec}
+              className="h-9 px-2.5 rounded-xl bg-[#111215] text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+            >
+              Add
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddingSpec(false)}
+              className="h-9 px-2 rounded-xl border border-[#E4E7DC] bg-white text-[#575A51] text-[11px] font-semibold shrink-0 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        ) : (
+          <select
+            value={isValueInSpecs ? value : (!isValueAQual && value ? value : '')}
+            onChange={(e) => handleSpecChange(e.target.value)}
+            disabled={!selectedQual && !value}
+            className={`${selectStyle} ${!selectedQual && !value ? 'opacity-60 cursor-not-allowed' : ''}`}
           >
-            {qual}
-          </option>
-        ))}
-
-        {showCustomOption && (
-          <option
-            value="__custom__"
-            className="bg-white dark:bg-[#111111] text-blue-600 dark:text-blue-400 font-semibold"
-          >
-            ✏️ Other / Type Custom Qualification...
-          </option>
+            <option value="">
+              {selectedQual ? '-- Select Specialization --' : '-- Pick Qualification First --'}
+            </option>
+            {value && !isValueInSpecs && !isValueAQual && (
+              <option value={value}>{value}</option>
+            )}
+            {specializations.map((spec) => (
+              <option key={spec} value={spec}>
+                {spec}
+              </option>
+            ))}
+            {showCustomOption && selectedQual && (
+              <option value="__add_spec__">+ Add Specialization...</option>
+            )}
+          </select>
         )}
-      </select>
+      </div>
     </div>
   );
 };

@@ -12,6 +12,12 @@ import EditJob from './pages/EditJob';
 import Profile from './pages/Profile';
 import AdminDashboard from './pages/AdminDashboard';
 import AdminProfile from './pages/AdminProfile';
+import SubRecruitersPage from './pages/SubRecruitersPage';
+import {
+  hasRecruiterPermission,
+  getFirstAllowedRecruiterRoute,
+  RecruiterPermissionKey,
+} from './utils/recruiterPermissions';
 import Blogs from './pages/Blogs';
 import AdminBlogs from './pages/AdminBlogs';
 import AdminStats from './pages/AdminStats';
@@ -80,8 +86,9 @@ const DefaultRouteLoader = () => (
 const ProtectedRoute: React.FC<{
   children: React.ReactNode;
   role?: 'recruiter' | 'admin';
+  permissionKey?: RecruiterPermissionKey;
   loadingFallback?: React.ReactNode;
-}> = ({ children, role, loadingFallback }) => {
+}> = ({ children, role, permissionKey, loadingFallback }) => {
   const { user, userProfile, loading } = useAuth();
 
   if (loading) return <>{loadingFallback || <DefaultRouteLoader />}</>;
@@ -100,6 +107,26 @@ const ProtectedRoute: React.FC<{
     if (role === 'admin' && !isAdmin) return <Navigate to="/recruiter/jobs" replace />;
     if (role === 'recruiter' && isAdmin) return <Navigate to="/admin" replace />;
     return <Navigate to="/recruiter/jobs" replace />;
+  }
+
+  if (!isAdmin && permissionKey && !hasRecruiterPermission(userProfile, permissionKey)) {
+    const fallbackRoute = getFirstAllowedRecruiterRoute(userProfile);
+    return (
+      <div className="min-h-[70vh] bg-[#FCFBF7] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-3xl border border-[#E4E7DC] bg-white p-8 text-center shadow-sm space-y-4">
+          <h2 className="text-lg font-bold text-[#111215]">Access Restricted</h2>
+          <p className="text-xs text-[#575A51]">
+            You do not have permission to access this page. Please contact your main recruiter to enable it.
+          </p>
+          <a
+            href={fallbackRoute}
+            className="inline-flex items-center justify-center rounded-full bg-[#111215] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#202227]"
+          >
+            Go to Allowed Page
+          </a>
+        </div>
+      </div>
+    );
   }
 
   return <>{children}</>;
@@ -445,33 +472,34 @@ const App: React.FC = () => {
             {/* Protected Routes (With Layout) */}
             <Route element={<Layout />}>
               {/* Recruiter Routes */}
-              <Route path="recruiter/jobs" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterDashboardSkeleton />}><RecruiterDashboard /></ProtectedRoute>} />
+              <Route path="recruiter/jobs" element={<ProtectedRoute role="recruiter" permissionKey="dashboard" loadingFallback={<RecruiterDashboardSkeleton />}><RecruiterDashboard /></ProtectedRoute>} />
               <Route path="recruiter/dashboard" element={<Navigate to="/recruiter/jobs" replace />} />
-              <Route path="recruiter/add-candidate" element={<ProtectedRoute><AddCandidate /></ProtectedRoute>} />
+              <Route path="recruiter/add-candidate" element={<ProtectedRoute permissionKey="addCandidate"><AddCandidate /></ProtectedRoute>} />
               <Route path="admin/add-candidate" element={<ProtectedRoute role="admin"><AddCandidate /></ProtectedRoute>} />
-              <Route path="recruiter/all-jobs" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><RecruiterAllJobs /></ProtectedRoute>} />
-              <Route path="recruiter/hot-leads" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><HotLeads /></ProtectedRoute>} />
-              <Route path="recruiter/pipeline" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><KanbanPipeline /></ProtectedRoute>} />
+              <Route path="recruiter/all-jobs" element={<ProtectedRoute role="recruiter" permissionKey="allJobs" loadingFallback={<RecruiterInterviewsSkeleton />}><RecruiterAllJobs /></ProtectedRoute>} />
+              <Route path="recruiter/hot-leads" element={<ProtectedRoute role="recruiter" permissionKey="candidateResponses" loadingFallback={<RecruiterInterviewsSkeleton />}><HotLeads /></ProtectedRoute>} />
+              <Route path="recruiter/pipeline" element={<ProtectedRoute role="recruiter" permissionKey="allJobs" loadingFallback={<RecruiterInterviewsSkeleton />}><KanbanPipeline /></ProtectedRoute>} />
               <Route path="recruiter/kanban" element={<Navigate to="/recruiter/pipeline" replace />} />
-              <Route path="recruiter/interviews" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><RecruiterAllJobs /></ProtectedRoute>} />
-              <Route path="recruiter/job/:jobId/edit" element={<ProtectedRoute role="recruiter"><EditJob /></ProtectedRoute>} />
-              <Route path="recruiter/invites" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><InvitedCandidates /></ProtectedRoute>} />
-              <Route path="recruiter/resume-dump" element={<ProtectedRoute role="recruiter" loadingFallback={<ResumeDumpSkeleton />}><ResumeDump /></ProtectedRoute>} />
-              <Route path="recruiter/candidate-documents" element={<ProtectedRoute role="recruiter" loadingFallback={<ResumeDumpSkeleton />}><CandidateDocuments /></ProtectedRoute>} />
-              <Route path="recruiter/interview/:interviewId" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
-              <Route path="recruiter/interview/:interviewId/overview" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
-              <Route path="recruiter/interview/:interviewId/responses" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewResponsesSkeleton />}><HotLeads /></ProtectedRoute>} />
-              <Route path="recruiter/interview/:interviewId/kanban" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewResponsesSkeleton />}><KanbanPipeline /></ProtectedRoute>} />
-              <Route path="recruiter/interview/responses/:interviewId" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewResponsesSkeleton />}><HotLeads /></ProtectedRoute>} />
-              <Route path="recruiter/interview/create" element={<ProtectedRoute role="recruiter" loadingFallback={<CreateInterviewSkeleton />}><CreateInterview /></ProtectedRoute>} />
-              <Route path="recruiter/tests" element={<ProtectedRoute role="recruiter" loadingFallback={<RecruiterInterviewsSkeleton />}><RecruiterTests /></ProtectedRoute>} />
-              <Route path="recruiter/tests/create" element={<ProtectedRoute role="recruiter" loadingFallback={<CreateInterviewSkeleton />}><CreateTest /></ProtectedRoute>} />
-              <Route path="recruiter/tests/:testId/edit" element={<ProtectedRoute role="recruiter" loadingFallback={<CreateInterviewSkeleton />}><CreateTest /></ProtectedRoute>} />
-              <Route path="recruiter/tests/:testId/results" element={<ProtectedRoute role="recruiter" loadingFallback={<InterviewResponsesSkeleton />}><TestResults /></ProtectedRoute>} />
-              <Route path="recruiter/templates" element={<ProtectedRoute role="recruiter"><RecruiterTemplatesPage /></ProtectedRoute>} />
+              <Route path="recruiter/interviews" element={<ProtectedRoute role="recruiter" permissionKey="allJobs" loadingFallback={<RecruiterInterviewsSkeleton />}><RecruiterAllJobs /></ProtectedRoute>} />
+              <Route path="recruiter/job/:jobId/edit" element={<ProtectedRoute role="recruiter" permissionKey="allJobs"><EditJob /></ProtectedRoute>} />
+              <Route path="recruiter/invites" element={<ProtectedRoute role="recruiter" permissionKey="allCandidates" loadingFallback={<RecruiterInterviewsSkeleton />}><InvitedCandidates /></ProtectedRoute>} />
+              <Route path="recruiter/resume-dump" element={<ProtectedRoute role="recruiter" permissionKey="allCandidates" loadingFallback={<ResumeDumpSkeleton />}><ResumeDump /></ProtectedRoute>} />
+              <Route path="recruiter/candidate-documents" element={<ProtectedRoute role="recruiter" permissionKey="receiptsConsent" loadingFallback={<ResumeDumpSkeleton />}><CandidateDocuments /></ProtectedRoute>} />
+              <Route path="recruiter/interview/:interviewId" element={<ProtectedRoute role="recruiter" permissionKey="allJobs" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
+              <Route path="recruiter/interview/:interviewId/overview" element={<ProtectedRoute role="recruiter" permissionKey="allJobs" loadingFallback={<InterviewOverviewSkeleton />}><InterviewOverview /></ProtectedRoute>} />
+              <Route path="recruiter/interview/:interviewId/responses" element={<ProtectedRoute role="recruiter" permissionKey="candidateResponses" loadingFallback={<InterviewResponsesSkeleton />}><HotLeads /></ProtectedRoute>} />
+              <Route path="recruiter/interview/:interviewId/kanban" element={<ProtectedRoute role="recruiter" permissionKey="allJobs" loadingFallback={<InterviewResponsesSkeleton />}><KanbanPipeline /></ProtectedRoute>} />
+              <Route path="recruiter/interview/responses/:interviewId" element={<ProtectedRoute role="recruiter" permissionKey="candidateResponses" loadingFallback={<InterviewResponsesSkeleton />}><HotLeads /></ProtectedRoute>} />
+              <Route path="recruiter/interview/create" element={<ProtectedRoute role="recruiter" permissionKey="postJob" loadingFallback={<CreateInterviewSkeleton />}><CreateInterview /></ProtectedRoute>} />
+              <Route path="recruiter/tests" element={<ProtectedRoute role="recruiter" permissionKey="assessments" loadingFallback={<RecruiterInterviewsSkeleton />}><RecruiterTests /></ProtectedRoute>} />
+              <Route path="recruiter/tests/create" element={<ProtectedRoute role="recruiter" permissionKey="assessments" loadingFallback={<CreateInterviewSkeleton />}><CreateTest /></ProtectedRoute>} />
+              <Route path="recruiter/tests/:testId/edit" element={<ProtectedRoute role="recruiter" permissionKey="assessments" loadingFallback={<CreateInterviewSkeleton />}><CreateTest /></ProtectedRoute>} />
+              <Route path="recruiter/tests/:testId/results" element={<ProtectedRoute role="recruiter" permissionKey="assessments" loadingFallback={<InterviewResponsesSkeleton />}><TestResults /></ProtectedRoute>} />
+              <Route path="recruiter/templates" element={<ProtectedRoute role="recruiter" permissionKey="allJobs"><RecruiterTemplatesPage /></ProtectedRoute>} />
+              <Route path="recruiter/team" element={<ProtectedRoute role="recruiter"><SubRecruitersPage /></ProtectedRoute>} />
               
               {/* Shared Routes */}
-              <Route path="profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+              <Route path="profile" element={<ProtectedRoute permissionKey="profile"><Profile /></ProtectedRoute>} />
 
               {/* Fallback for unmatched routes inside layout */}
               <Route path="*" element={<Navigate to="/" replace />} />

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { collection, query, where, getDocs, deleteDoc, doc, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
 import { db, auth } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
+import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -250,7 +251,13 @@ const RecruiterTests: React.FC = () => {
     fetchTests();
   }, [showError, userProfile]);
 
+  const canDeleteTests = isPrimaryRecruiter(userProfile);
+
   const handleDelete = async (id: string) => {
+    if (!canDeleteTests) {
+      showError('Only the main recruiter can delete assessments.');
+      return;
+    }
     showConfirm('Delete this assessment and remove it from your workspace?', async () => {
       try {
         await deleteDoc(doc(db, 'tests', id));
@@ -1513,17 +1520,19 @@ const RecruiterTests: React.FC = () => {
                       <span>Edit</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDelete(test.id);
-                      }}
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-xs transition-colors shrink-0 cursor-pointer dark:bg-red-950/40 dark:border-red-800 dark:text-red-400"
-                      title="Delete assessment"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canDeleteTests && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDelete(test.id);
+                        }}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 text-xs transition-colors shrink-0 cursor-pointer dark:bg-red-950/40 dark:border-red-800 dark:text-red-400"
+                        title="Delete assessment"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </article>
               );

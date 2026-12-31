@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { collection, deleteDoc, deleteField, doc, getDocs, limit, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
@@ -8,11 +8,19 @@ import { Award, Ban, Building2, Clock, Edit3, Filter, GraduationCap, KeyRound, M
 
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
+import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
 import { useMessageBox } from '../components/MessageBox';
 import { useFreeTrial } from '../hooks/useFreeTrial';
 import { LocationCityInput } from '../components/LocationCityInput';
 import { EducationInput } from '../components/EducationInput';
-import { ALL_EDUCATION_DEGREES, EDUCATION_QUALIFICATIONS, EDUCATION_SPECIALIZATIONS, EducationQualification } from '../data/allEducationDegrees';
+import {
+  ALL_EDUCATION_DEGREES,
+  EDUCATION_QUALIFICATIONS,
+  EDUCATION_SPECIALIZATIONS,
+  EducationQualification,
+  getAllEducationQualifications,
+  getEducationSpecializationsFor,
+} from '../data/allEducationDegrees';
 import { isEducationMatching } from '../utils/educationMatcher';
 
 import { MAHARASHTRA_CITIES } from '../data/maharashtraCities';
@@ -605,6 +613,7 @@ const ResumeDump: React.FC = () => {
   const [deletingCandidateId, setDeletingCandidateId] = useState<string | null>(null);
   const [isDraggingResume, setIsDraggingResume] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'available' | 'hired' | 'blocked'>('available');
+  const [enrollmentFilter, setEnrollmentFilter] = useState<'all' | 'enrolled' | 'non_enrolled'>('all');
   const [employmentTypeFilter, setEmploymentTypeFilter] = useState<string>('all');
   const [skillFilter, setSkillFilter] = useState<string>('all');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -639,6 +648,7 @@ const ResumeDump: React.FC = () => {
   const [morphResumeCandidate, setMorphResumeCandidate] = useState<ResumeDumpCandidate | null>(null);
   const [onboardCandidate, setOnboardCandidate] = useState<ResumeDumpCandidate | null>(null);
   const [copiedOnboardMsg, setCopiedOnboardMsg] = useState(false);
+  const jobSelectorRef = useRef<HTMLDivElement | null>(null);
 
   // Strict Mandatory AI Criteria Checkmarks
   const [strictGender, setStrictGender] = useState(false);
@@ -650,6 +660,24 @@ const ResumeDump: React.FC = () => {
   const [jobs, setJobs] = useState<any[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>('all');
   const [isJobSelectorOpen, setIsJobSelectorOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isJobSelectorOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (jobSelectorRef.current && !jobSelectorRef.current.contains(event.target as Node)) {
+        setIsJobSelectorOpen(false);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsJobSelectorOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isJobSelectorOpen]);
   const [jobSearchQuery, setJobSearchQuery] = useState('');
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([]);
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
@@ -1195,6 +1223,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
   const handleClearAllFilters = () => {
     setSelectedJobId('all');
     setStatusFilter('available');
+    setEnrollmentFilter('all');
     setEmploymentTypeFilter('all');
     setSkillFilter('all');
     setSelectedSkills([]);
@@ -1377,6 +1406,14 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
       }
 
       // 4. Source Filter
+      // 4a. Enrollment Category Filter (Enrolled vs General Pool)
+      const isNonEnrolled =
+        (candidate as any).candidateType === 'non_enrolled' ||
+        (candidate as any).isEnrolled === false ||
+        candidate.enrollmentStatus === 'non_enrolled';
+      if (enrollmentFilter === 'enrolled' && isNonEnrolled) return false;
+      if (enrollmentFilter === 'non_enrolled' && !isNonEnrolled) return false;
+
       if (sourceFilter !== 'all') {
         const candSource = ((candidate as any).source || '').toLowerCase();
         if (sourceFilter === 'upload' && !candSource.includes('upload') && candSource !== 'resume_dump' && !candSource) return false;
@@ -1510,7 +1547,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
           if (educationSpecFilter !== 'all') {
             if (!isEducationMatching(candEduText, educationSpecFilter)) return false;
           } else {
-            const validSpecs = EDUCATION_SPECIALIZATIONS[educationQualFilter as EducationQualification] || [];
+            const validSpecs = getEducationSpecializationsFor(educationQualFilter);
             const matchesQual = isEducationMatching(candEduText, educationQualFilter) ||
               validSpecs.some(spec => isEducationMatching(candEduText, spec));
             if (!matchesQual) return false;
@@ -1588,7 +1625,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
           if (educationSpecFilter !== 'all') {
             if (!isEducationMatching(candEduText, educationSpecFilter)) return false;
           } else {
-            const validSpecs = EDUCATION_SPECIALIZATIONS[educationQualFilter as EducationQualification] || [];
+            const validSpecs = getEducationSpecializationsFor(educationQualFilter);
             const matchesQual = isEducationMatching(candEduText, educationQualFilter) ||
               validSpecs.some(spec => isEducationMatching(candEduText, spec));
             if (!matchesQual) return false;
@@ -1701,7 +1738,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
     }
 
     return result;
-  }, [candidatesWithScores, searchTerm, statusFilter, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, educationQualFilter, educationSpecFilter, selectedEducation, sourceFilter, dateFilter, selectedJobId, strictGender, strictLocation, strictEducation, strictExperience, isTrialActive, aiActiveFilters]);
+  }, [candidatesWithScores, searchTerm, statusFilter, enrollmentFilter, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, educationQualFilter, educationSpecFilter, selectedEducation, sourceFilter, dateFilter, selectedJobId, strictGender, strictLocation, strictEducation, strictExperience, isTrialActive, aiActiveFilters]);
 
   const isSearchOrFilterActive = useMemo(() => {
     return Boolean(
@@ -1709,6 +1746,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
       searchTerm.trim() ||
       (isTrialActive && aiActiveFilters) ||
       statusFilter !== 'available' ||
+      enrollmentFilter !== 'all' ||
       employmentTypeFilter !== 'all' ||
       skillFilter !== 'all' ||
       selectedSkills.length > 0 ||
@@ -2020,7 +2058,17 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
     }
   };
 
+  const canDeleteCandidates = isPrimaryRecruiter(userProfile);
+
   const deleteCandidate = async (candidate: ResumeDumpCandidate) => {
+    if (!canDeleteCandidates) {
+      messageBox.show({
+        title: 'Permission Denied',
+        message: 'Only the main recruiter can delete candidates.',
+        variant: 'error',
+      });
+      return;
+    }
     setDeletingCandidateId(candidate.id);
     try {
       // 1. Delete primary candidate document from Firestore
@@ -2051,7 +2099,17 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
         (candidate as any).photoUrl,
       ]).catch((err) => console.warn('Cloudinary delete notice:', err));
 
-      // 4. Log audit event
+      // 4. Update local state & cache immediately
+      setCandidates((prev) => {
+        const next = prev.filter((c) => c.id !== candidate.id);
+        try {
+          sessionStorage.setItem(CANDIDATES_POOL_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: next }));
+        } catch {}
+        return next;
+      });
+      if (skillsPanelCandidate?.id === candidate.id) setSkillsPanelCandidate(null);
+
+      // 5. Log audit event
       const creatorInfo = {
         uid: user?.uid || '',
         name: userProfile?.name || user?.email || 'Recruiter',
@@ -2083,6 +2141,28 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
 
   const toggleHiredStatus = async (candidate: ResumeDumpCandidate) => {
     const newStatus = !(candidate.isHired || candidate.doNotSuggest);
+    const applyLocalHiredUpdate = (statusVal: boolean) => {
+      setCandidates((prev) => {
+        const next = prev.map((c) =>
+          c.id === candidate.id
+            ? { ...c, isHired: statusVal, doNotSuggest: statusVal }
+            : c
+        );
+        try {
+          sessionStorage.setItem(CANDIDATES_POOL_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: next }));
+        } catch {}
+        return next;
+      });
+      setSkillsPanelCandidate((prev) =>
+        prev && prev.id === candidate.id
+          ? { ...prev, isHired: statusVal, doNotSuggest: statusVal }
+          : prev
+      );
+    };
+
+    // Optimistic UI update so Hire / Hired button responds immediately
+    applyLocalHiredUpdate(newStatus);
+
     try {
       await updateDoc(doc(db, 'resumeDumpCandidates', candidate.id), {
         isHired: newStatus,
@@ -2103,6 +2183,8 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
         creatorInfo
       );
     } catch (error) {
+      // Revert optimistic update on failure
+      applyLocalHiredUpdate(!newStatus);
       console.error('Failed to update candidate status:', error);
       messageBox.showError('Failed to update candidate status.');
     }
@@ -2317,7 +2399,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
             {/* Searchable Job Role Selector (Free Trial Only) */}
             {isTrialActive && (
-            <div className="relative shrink-0">
+            <div ref={jobSelectorRef} className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setIsJobSelectorOpen(prev => !prev)}
@@ -2453,46 +2535,63 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
             </div>
             )}
 
+            {/* Enrollment Category Toggle: All / Enrolled / General Pool */}
+            <div className="flex items-center gap-1 bg-[#F8F9F5] border border-[#E4E7DC] rounded-full p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setEnrollmentFilter('all')}
+                className={`px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                  enrollmentFilter === 'all' ? 'bg-[#111215] text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                }`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setEnrollmentFilter('enrolled')}
+                className={`px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                  enrollmentFilter === 'enrolled' ? 'bg-[#111215] text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                }`}
+              >
+                Enrolled
+              </button>
+              <button
+                type="button"
+                onClick={() => setEnrollmentFilter('non_enrolled')}
+                className={`px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                  enrollmentFilter === 'non_enrolled' ? 'bg-[#111215] text-white shadow-xs' : 'text-[#575A51] hover:text-[#111215]'
+                }`}
+              >
+                General Pool
+              </button>
+            </div>
+
             {/* Status Filter Segregated Toggles */}
             <div className="flex items-center gap-1 bg-[#F8F9F5] border border-[#E4E7DC] rounded-full p-1 text-xs">
               <button
                 type="button"
                 onClick={() => setStatusFilter('available')}
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
                   statusFilter === 'available'
                     ? 'bg-[#111215] text-white shadow-xs'
                     : 'text-[#575A51] hover:text-[#111215]'
                 }`}
                 title="Active available candidates ready for job matching"
               >
-                <span>Active</span>
-                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                  statusFilter === 'available'
-                    ? 'bg-[#D4F82C] text-[#111215]'
-                    : 'bg-white border border-[#E4E7DC] text-[#111215]'
-                }`}>
-                  {availableCandidatesCount}
-                </span>
+                Active
               </button>
 
               <button
                 type="button"
                 onClick={() => setStatusFilter('hired')}
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                className={`px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
                   statusFilter === 'hired'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-[#575A51] hover:text-emerald-700'
+                    ? 'bg-[#111215] text-white shadow-xs'
+                    : 'text-[#575A51] hover:text-[#111215]'
                 }`}
                 title="Candidates marked as Hired (excluded from automated job suggestions)"
               >
-                <span>Hired 🎉</span>
-                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                  statusFilter === 'hired'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                }`}>
-                  {hiredCandidatesCount}
-                </span>
+                Hired
               </button>
 
               <button
@@ -2500,20 +2599,13 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                 onClick={() => setStatusFilter('blocked')}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold transition-all cursor-pointer ${
                   statusFilter === 'blocked'
-                    ? 'bg-red-600 text-white shadow-xs'
-                    : 'text-[#575A51] hover:text-red-700'
+                    ? 'bg-[#111215] text-white shadow-xs'
+                    : 'text-[#575A51] hover:text-[#111215]'
                 }`}
                 title="Candidates who have been banned and blocked from all job matching"
               >
-                <Ban size={11} className={statusFilter === 'blocked' ? 'text-white' : 'text-red-500'} />
-                <span>Banned 🚫</span>
-                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
-                  statusFilter === 'blocked'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-red-50 text-red-700 border border-red-200'
-                }`}>
-                  {blockedCandidatesCount}
-                </span>
+                <Ban size={11} className={statusFilter === 'blocked' ? 'text-white' : 'text-[#575A51]'} />
+                <span>Banned</span>
               </button>
             </div>
           </div>
@@ -2951,7 +3043,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                 className="geist-caption h-8 rounded-[6px] border border-gray-300 dark:border-white/[0.11] bg-white dark:bg-[#111] px-2.5 text-xs text-slate-800 dark:text-white outline-none focus:border-black dark:focus:border-white/30 cursor-pointer max-w-[160px]"
               >
                 <option value="all">All Qualifications</option>
-                {EDUCATION_QUALIFICATIONS.map(qual => (
+                {getAllEducationQualifications().map(qual => (
                   <option key={qual} value={qual}>{qual}</option>
                 ))}
               </select>
@@ -2974,10 +3066,7 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                     ? `All ${educationQualFilter} Specializations`
                     : 'All Specializations (Pick Qual first)'}
                 </option>
-                {(educationQualFilter !== 'all' && EDUCATION_SPECIALIZATIONS[educationQualFilter as EducationQualification]
-                  ? EDUCATION_SPECIALIZATIONS[educationQualFilter as EducationQualification]
-                  : []
-                ).map(spec => (
+                {getEducationSpecializationsFor(educationQualFilter !== 'all' ? educationQualFilter : '').map(spec => (
                   <option key={spec} value={spec}>{spec}</option>
                 ))}
               </select>
@@ -3403,9 +3492,17 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                     </td>
 
                     <td className="px-3 py-1.5 whitespace-nowrap">
-                      <span className="font-mono text-xs font-semibold text-[#111215]">
-                        {candidate.enrollmentNumber || '—'}
-                      </span>
+                      {(candidate as any).candidateType === 'non_enrolled' ||
+                      (candidate as any).isEnrolled === false ||
+                      candidate.enrollmentStatus === 'non_enrolled' ? (
+                        <span className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] px-2 py-0.5 text-[10px] font-semibold text-[#575A51]">
+                          General Pool
+                        </span>
+                      ) : (
+                        <span className="font-mono text-xs font-semibold text-[#111215]">
+                          {candidate.enrollmentNumber || '—'}
+                        </span>
+                      )}
                     </td>
 
                     {selectedJobId !== 'all' && isTrialActive && (
@@ -3566,20 +3663,28 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                               <Ban size={12} strokeWidth={2} />
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); confirmDeleteCandidate(candidate); }}
-                              disabled={deletingCandidateId === candidate.id}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#575A51] hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-40 cursor-pointer"
-                              title="Delete candidate permanently"
-                            >
-                              <Trash2 size={12} strokeWidth={1.8} />
-                            </button>
+                            {canDeleteCandidates && (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); confirmDeleteCandidate(candidate); }}
+                                disabled={deletingCandidateId === candidate.id}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#575A51] hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-40 cursor-pointer"
+                                title="Delete candidate permanently"
+                              >
+                                <Trash2 size={12} strokeWidth={1.8} />
+                              </button>
+                            )}
                           </div>
                         </div>
 
                         {/* Bottom Row: Equal-width Secondary Actions */}
-                        <div className="grid grid-cols-2 gap-1.5 w-full">
+                        <div className={`grid ${
+                          (candidate as any).candidateType === 'non_enrolled' ||
+                          (candidate as any).isEnrolled === false ||
+                          candidate.enrollmentStatus === 'non_enrolled'
+                            ? 'grid-cols-1'
+                            : 'grid-cols-2'
+                        } gap-1.5 w-full`}>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -3592,19 +3697,25 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                             <Wand2 size={11} className="text-[#575A51] shrink-0" strokeWidth={2} />
                             <span className="truncate">Masked</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setCopiedOnboardMsg(false);
-                              setOnboardCandidate(candidate);
-                            }}
-                            className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-white text-[#111215] px-2 text-[11px] font-semibold transition-colors cursor-pointer"
-                            title="Get candidate login ID, password & onboarding message to share"
-                          >
-                            <KeyRound size={11} className="text-[#575A51] shrink-0" strokeWidth={2} />
-                            <span>Onboard</span>
-                          </button>
+                          {!(
+                            (candidate as any).candidateType === 'non_enrolled' ||
+                            (candidate as any).isEnrolled === false ||
+                            candidate.enrollmentStatus === 'non_enrolled'
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setCopiedOnboardMsg(false);
+                                setOnboardCandidate(candidate);
+                              }}
+                              className="inline-flex h-7 items-center justify-center gap-1 rounded-lg border border-[#E4E7DC] bg-[#F8F9F5] hover:bg-white text-[#111215] px-2 text-[11px] font-semibold transition-colors cursor-pointer"
+                              title="Get candidate login ID, password & onboarding message to share"
+                            >
+                              <KeyRound size={11} className="text-[#575A51] shrink-0" strokeWidth={2} />
+                              <span>Onboard</span>
+                            </button>
+                          )}
                         </div>
                       </div>
                     </td>

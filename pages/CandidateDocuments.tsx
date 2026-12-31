@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { collection, getDocs, limit, query } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import {
   Check,
   Copy,
@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { db } from '../services/firebase';
+import { useAuth } from '../context/AuthContext';
 import { dedupeCandidatesByIdentity } from '../services/candidateIdentity';
 import {
   buildCandidateOnboardMessage,
@@ -49,10 +50,12 @@ interface CandidateDocRecord {
 }
 
 const CandidateDocuments: React.FC = () => {
+  const { userProfile } = useAuth();
   const [candidates, setCandidates] = useState<CandidateDocRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [consentFilter, setConsentFilter] = useState<'all' | 'signed' | 'pending'>('all');
+  const [planFilter, setPlanFilter] = useState<'all' | '1yr' | 'lifetime'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [receiptModalCandidate, setReceiptModalCandidate] = useState<CandidateDocRecord | null>(null);
@@ -172,9 +175,24 @@ const CandidateDocuments: React.FC = () => {
   const filteredCandidates = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return candidates.filter((c) => {
+      // Non-enrolled (General Pool) candidates do not have Fee Receipts or Consent Forms
+      if (
+        c.candidateType === 'non_enrolled' ||
+        c.isEnrolled === false ||
+        c.enrollmentStatus === 'non_enrolled'
+      ) {
+        return false;
+      }
+
       const isSigned = Boolean(c.enrollmentConsentPdfUrl || c.isEnrollmentSigned);
       if (consentFilter === 'signed' && !isSigned) return false;
       if (consentFilter === 'pending' && isSigned) return false;
+
+      if (planFilter !== 'all') {
+        const planStr = String(c.enrollmentPlan || (c as any).profile?.enrollmentPlan || '').toLowerCase();
+        if (planFilter === '1yr' && !planStr.includes('1 year') && !planStr.includes('1yr')) return false;
+        if (planFilter === 'lifetime' && !planStr.includes('lifetime')) return false;
+      }
 
       if (!q) return true;
       const haystack = [
@@ -191,11 +209,11 @@ const CandidateDocuments: React.FC = () => {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [candidates, searchTerm, consentFilter]);
+  }, [candidates, searchTerm, consentFilter, planFilter]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, consentFilter]);
+  }, [searchTerm, consentFilter, planFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredCandidates.length / CANDIDATES_PER_PAGE));
   const paginatedCandidates = useMemo(() => {
@@ -205,14 +223,20 @@ const CandidateDocuments: React.FC = () => {
 
   const handleOpenReceipt = (candidate: CandidateDocRecord) => {
     if (receiptPdfUrl) URL.revokeObjectURL(receiptPdfUrl);
-    const blob = generateRegistrationReceiptPdf(candidate);
+    const blob = generateRegistrationReceiptPdf({
+      ...candidate,
+      recruiterSignature: candidate.recruiterSignature || userProfile?.recruiterSignature || '',
+    });
     const url = URL.createObjectURL(blob);
     setReceiptPdfUrl(url);
     setReceiptModalCandidate(candidate);
   };
 
   const handleDownloadReceipt = (candidate: CandidateDocRecord) => {
-    const blob = generateRegistrationReceiptPdf(candidate);
+    const blob = generateRegistrationReceiptPdf({
+      ...candidate,
+      recruiterSignature: candidate.recruiterSignature || userProfile?.recruiterSignature || '',
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -221,6 +245,31 @@ const CandidateDocuments: React.FC = () => {
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleMarkOfflineSigned = async (candidate: CandidateDocRecord) => {
+    try {
+      await updateDoc(doc(db, 'resumeDumpCandidates', candidate.id), {
+        isEnrollmentSigned: true,
+        enrollmentStatus: 'active',
+        signedOffline: true,
+        signatureToken: '',
+        updatedAt: serverTimestamp(),
+      });
+      setCandidates((prev) => {
+        const next = prev.map((c) =>
+          c.id === candidate.id
+            ? { ...c, isEnrollmentSigned: true, enrollmentStatus: 'active', signedOffline: true, signatureToken: '' }
+            : c
+        );
+        try {
+          sessionStorage.setItem(DOCS_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: next }));
+        } catch {}
+        return next;
+      });
+    } catch (err) {
+      console.error('Failed to mark offline signed:', err);
+    }
   };
 
   const handleCloseReceiptModal = () => {
@@ -294,6 +343,36 @@ const CandidateDocuments: React.FC = () => {
               </button>
             </div>
 
+            <div className="inline-flex items-center rounded-full border border-[#E4E7DC] bg-[#F8F9F5] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setPlanFilter('all')}
+                className={`px-3 py-1 rounded-full font-semibold transition-colors cursor-pointer ${
+                  planFilter === 'all' ? 'bg-[#111215] text-white' : 'text-[#575A51] hover:text-[#111215]'
+                }`}
+              >
+                All Plans
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlanFilter('1yr')}
+                className={`px-3 py-1 rounded-full font-semibold transition-colors cursor-pointer ${
+                  planFilter === '1yr' ? 'bg-[#111215] text-white' : 'text-[#575A51] hover:text-[#111215]'
+                }`}
+              >
+                1 Year
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlanFilter('lifetime')}
+                className={`px-3 py-1 rounded-full font-semibold transition-colors cursor-pointer ${
+                  planFilter === 'lifetime' ? 'bg-[#111215] text-white' : 'text-[#575A51] hover:text-[#111215]'
+                }`}
+              >
+                Lifetime
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={handleManualRefresh}
@@ -319,7 +398,7 @@ const CandidateDocuments: React.FC = () => {
                   <th className="px-4 py-3">Candidate</th>
                   <th className="px-4 py-3">Enrollment ID</th>
                   <th className="px-4 py-3">Phone &amp; Email</th>
-                  <th className="px-4 py-3">Registration Fee</th>
+                  <th className="px-4 py-3">Enrollment Amount</th>
                   <th className="px-4 py-3">Fee Receipt</th>
                   <th className="px-4 py-3">Consent Form</th>
                 </tr>
@@ -342,6 +421,7 @@ const CandidateDocuments: React.FC = () => {
                     const rowNumber = (currentPage - 1) * CANDIDATES_PER_PAGE + idx + 1;
                     const regAmount = candidate.registrationAmount || (candidate as any).profile?.registrationAmount;
                     const payMode = candidate.paymentMode || (candidate as any).profile?.paymentMode || 'Cash';
+                    const enrollPlan = (candidate as any).enrollmentPlan || (candidate as any).profile?.enrollmentPlan || '';
                     const signLink = candidate.signatureToken
                       ? `${window.location.origin}/enrollment-sign/${candidate.signatureToken}`
                       : '';
@@ -374,12 +454,21 @@ const CandidateDocuments: React.FC = () => {
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           {regAmount ? (
-                            <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-bold text-[#111215]">₹{regAmount}</span>
-                              <span className="ml-1.5 rounded-full bg-[#F8F9F5] border border-[#E4E7DC] px-2 py-0.5 text-[10px] font-semibold text-[#575A51]">
+                              <span className="rounded-full bg-[#F8F9F5] border border-[#E4E7DC] px-2 py-0.5 text-[10px] font-semibold text-[#575A51]">
                                 {payMode}
                               </span>
+                              {enrollPlan && (
+                                <span className="rounded-full bg-[#111215] text-[#D4F82C] px-2 py-0.5 text-[10px] font-semibold">
+                                  {enrollPlan}
+                                </span>
+                              )}
                             </div>
+                          ) : enrollPlan ? (
+                            <span className="rounded-full bg-[#111215] text-[#D4F82C] px-2 py-0.5 text-[10px] font-semibold">
+                              {enrollPlan}
+                            </span>
                           ) : (
                             <span className="text-[#73766C]">—</span>
                           )}
@@ -418,11 +507,25 @@ const CandidateDocuments: React.FC = () => {
                                 <ExternalLink size={10} />
                               </a>
                             </div>
+                          ) : candidate.isEnrollmentSigned || (candidate as any).signedOffline ? (
+                            <span className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-800">
+                              <Check size={12} />
+                              <span>Offline Signed</span>
+                            </span>
                           ) : (
                             <div className="flex items-center gap-1.5">
                               <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                                 Pending Sign
                               </span>
+                              <button
+                                type="button"
+                                onClick={() => handleMarkOfflineSigned(candidate)}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[#E4E7DC] bg-white px-2 text-[10px] font-semibold text-[#111215] hover:bg-[#F8F9F5] cursor-pointer"
+                                title="Mark as signed offline on paper (no online signature or PDF needed)"
+                              >
+                                <Check size={11} className="text-emerald-600" />
+                                <span>Offline Sign</span>
+                              </button>
                               {signLink && (
                                 <>
                                   <button

@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { useAuth } from '../context/AuthContext';
+import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
 import { useMessageBox } from '../components/MessageBox';
 import { useFreeTrial } from '../hooks/useFreeTrial';
 import { useTheme } from '../context/ThemeContext';
@@ -62,7 +63,9 @@ import {
   AlertCircle,
   Zap,
   Share2,
+  FileSpreadsheet,
 } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { MorphResumeModal, MorphedCandidateData } from '../components/MorphResumeModal';
 import {
   fetchWhatsAppStatus,
@@ -448,6 +451,7 @@ export default function HotLeads() {
   const [statusPromptTime, setStatusPromptTime] = useState<string>('11:00');
   const [statusPromptMode, setStatusPromptMode] = useState<string>('Google Meet');
   const [statusPromptLink, setStatusPromptLink] = useState<string>('');
+  const [statusPromptReason, setStatusPromptReason] = useState<string>('');
 
   const userUid = user?.uid;
   const userTeamId = userProfile?.teamId;
@@ -1084,6 +1088,7 @@ export default function HotLeads() {
         notes?: string;
       };
       recruiterNotes?: string;
+      rejectionReason?: string;
     }
   ) => {
     setIsUpdatingStatus(true);
@@ -1099,6 +1104,9 @@ export default function HotLeads() {
       }
       if (options?.recruiterNotes !== undefined) {
         updateData.recruiterNotes = options.recruiterNotes;
+      }
+      if (options?.rejectionReason !== undefined) {
+        updateData.rejectionReason = options.rejectionReason;
       }
 
       // 1. Update in candidateApplications & jobApplications collections (strictly scoped to this candidate email + jobId)
@@ -1311,7 +1319,9 @@ export default function HotLeads() {
 
     const promptLead = statusChangePrompt.lead;
     const promptNotes = statusPromptNotes;
+    const promptReason = statusPromptReason.trim();
     setStatusChangePrompt(null);
+    setStatusPromptReason('');
 
     if (!isTrialActive && modeToUse !== 'none') {
       await handleUpdateStatus(promptLead, targetStatus, {
@@ -1319,6 +1329,7 @@ export default function HotLeads() {
         notifyByWhatsApp: false,
         scheduleDetails: schedulePayload,
         recruiterNotes: promptNotes.trim() ? promptNotes.trim() : undefined,
+        rejectionReason: promptReason || undefined,
       });
 
       const statusMsg = `Hello ${promptLead.candidateName},\n\nYour application status for ${promptLead.jobTitle} has been updated to: ${targetStatus}.\n${promptNotes.trim() ? `\nNote: ${promptNotes.trim()}\n` : ''}\nBest regards,\nHiring Team`;
@@ -1345,6 +1356,7 @@ export default function HotLeads() {
       notifyByWhatsApp,
       scheduleDetails: schedulePayload,
       recruiterNotes: promptNotes.trim() ? promptNotes.trim() : undefined,
+      rejectionReason: promptReason || undefined,
     });
   };
 
@@ -1543,6 +1555,133 @@ export default function HotLeads() {
     searchTerm.trim() || (!routeInterviewId && selectedJobId) || stageFilter !== 'all' || activeTab !== 'all' || scoreSortOrder !== 'default'
   );
 
+  const handleExportExcel = () => {
+    const targetLeads =
+      selectedLeadIds.length > 0
+        ? filteredLeads.filter((l) => selectedLeadIds.includes(l.id))
+        : filteredLeads;
+
+    if (targetLeads.length === 0) {
+      messageBox.showWarning('No candidates available to export.');
+      return;
+    }
+
+    const formatEdu = (edu: any): string => {
+      if (!edu) return '';
+      if (typeof edu === 'string') return edu;
+      if (Array.isArray(edu)) {
+        return edu
+          .map((e) =>
+            typeof e === 'string'
+              ? e
+              : [e?.degree, e?.institution, e?.year].filter(Boolean).join(' - ')
+          )
+          .filter(Boolean)
+          .join('; ');
+      }
+      if (typeof edu === 'object') {
+        return [edu.degree, edu.institution, edu.year].filter(Boolean).join(' - ');
+      }
+      return String(edu);
+    };
+
+    const formatDateVal = (val: any): string => {
+      if (!val) return '';
+      try {
+        const d = val?.toDate ? val.toDate() : new Date(val);
+        return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-IN');
+      } catch {
+        return '';
+      }
+    };
+
+    const rows = targetLeads.map((lead, idx) => {
+      const matchInfo = leadMatchMap.get(lead.id);
+      const d = lead.candidateDetails || {};
+      const skillsVal = Array.isArray(d.skills)
+        ? d.skills.join(', ')
+        : typeof d.skills === 'string'
+          ? d.skills
+          : '';
+      const prefLocs = Array.isArray(d.preferredLocations)
+        ? d.preferredLocations.join(', ')
+        : '';
+
+      return {
+        'Sr. No.': idx + 1,
+        'Candidate Name': lead.candidateName || '',
+        'Email': lead.candidateEmail || '',
+        'Phone': lead.candidatePhone || '',
+        'Job Code': lead.accessCode || '',
+        'Job Title': lead.jobTitle || '',
+        'Company': lead.companyName || '',
+        'ATS Stage': lead.status || 'Under Review',
+        'Source':
+          lead.candidateSource ||
+          lead.source ||
+          (lead.isExternalCandidate ? 'External Candidate Apply' : 'Quick Apply'),
+        'Applied Date': formatDateVal(lead.appliedAt),
+        'AI Match Score (%)': matchInfo?.score ?? lead.matchScore ?? '',
+        'Match Grade': matchInfo?.grade ?? lead.matchGrade ?? '',
+        'Experience': d.experience !== undefined && d.experience !== null ? String(d.experience) : '',
+        'Education': formatEdu(d.education),
+        'Location': d.location || '',
+        'Preferred Locations': prefLocs,
+        'Skills': skillsVal,
+        'Current Salary': d.currentSalary || '',
+        'Expected Salary': d.expectedSalary || '',
+        'Notice Period': d.noticePeriod || '',
+        'Summary': d.summary || '',
+        'Interview Date': lead.scheduledInterview?.date || '',
+        'Interview Time': lead.scheduledInterview?.time || '',
+        'Interview Mode': lead.scheduledInterview?.mode || '',
+        'Interview Location / Link':
+          lead.scheduledInterview?.location || lead.scheduledInterview?.link || '',
+        'Recruiter Notes / Reason':
+          (lead as any).rejectionReason || lead.recruiterNotes || '',
+      };
+    });
+
+    const worksheet = XLSX.utils.json_to_sheet(rows);
+    worksheet['!cols'] = [
+      { wch: 8 },
+      { wch: 24 },
+      { wch: 28 },
+      { wch: 16 },
+      { wch: 12 },
+      { wch: 26 },
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 20 },
+      { wch: 14 },
+      { wch: 16 },
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 26 },
+      { wch: 18 },
+      { wch: 22 },
+      { wch: 32 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 14 },
+      { wch: 36 },
+      { wch: 14 },
+      { wch: 12 },
+      { wch: 14 },
+      { wch: 28 },
+      { wch: 30 },
+    ];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Candidate Responses');
+    const safeJobSlug = (selectedJob?.title || 'Candidates')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(workbook, `${safeJobSlug || 'Candidates'}_Responses_${dateStamp}.xlsx`);
+    messageBox.showSuccess(`Exported ${rows.length} candidate${rows.length === 1 ? '' : 's'} to Excel (without resume).`);
+  };
+
   const handleResetFilters = () => {
     setSearchTerm('');
     setSelectedJobId(routeInterviewId || '');
@@ -1661,8 +1800,14 @@ export default function HotLeads() {
     }
   };
 
+  const canDeleteLeads = isPrimaryRecruiter(userProfile);
+
   // ── Delete Leads (Comprehensive, permanent Firestore deletion) ──
   const executeDeleteLeads = async (leadsToDelete: HotLeadItem[]) => {
+    if (!canDeleteLeads) {
+      messageBox.showError('Only the main recruiter can delete candidate applications.');
+      return;
+    }
     if (!leadsToDelete.length) return;
     setIsDeletingLeads(true);
 
@@ -2350,8 +2495,22 @@ export default function HotLeads() {
               </button>
             )}
 
+            {/* Export to Excel (all fields without resume) */}
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              disabled={filteredLeads.length === 0}
+              className="h-9 inline-flex items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3.5 text-xs font-semibold text-[#111215] hover:bg-[#F8F9F5] transition-colors shrink-0 shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Export candidate details (without resume) to Excel"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+              <span>
+                Export Excel{selectedLeadIds.length > 0 ? ` (${selectedLeadIds.length})` : ''}
+              </span>
+            </button>
+
             {/* Bulk Actions */}
-            {selectedLeadIds.length > 0 && (
+            {canDeleteLeads && selectedLeadIds.length > 0 && (
               <div className="flex items-center gap-1.5 shrink-0 pl-1 border-l border-[#E4E7DC]">
                 <button
                   type="button"
@@ -2760,19 +2919,21 @@ export default function HotLeads() {
                             </button>
 
                             {/* Delete */}
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteSingleLead(lead)}
-                              disabled={isDeletingLeads && deletingLeadId === lead.id}
-                              title={`Delete application for ${lead.candidateName}`}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E4E7DC] bg-white text-[#73766C] hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-                            >
-                              {isDeletingLeads && deletingLeadId === lead.id ? (
-                                <RotateCw className="size-3 animate-spin" />
-                              ) : (
-                                <Trash2 className="size-3" />
-                              )}
-                            </button>
+                            {canDeleteLeads && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSingleLead(lead)}
+                                disabled={isDeletingLeads && deletingLeadId === lead.id}
+                                title={`Delete application for ${lead.candidateName}`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-[#E4E7DC] bg-white text-[#73766C] hover:border-red-200 hover:bg-red-50 hover:text-red-600 transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                              >
+                                {isDeletingLeads && deletingLeadId === lead.id ? (
+                                  <RotateCw className="size-3 animate-spin" />
+                                ) : (
+                                  <Trash2 className="size-3" />
+                                )}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -3522,16 +3683,18 @@ export default function HotLeads() {
                 Application received on {formatDate(selectedCandidateDetail.appliedAt)}
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDeleteSingleLead(selectedCandidateDetail)}
-                  disabled={isDeletingLeads}
-                  className="px-3 py-1.5 rounded-lg border border-red-500/30 bg-red-50 dark:bg-red-500/10 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  title="Permanently delete this application"
-                >
-                  <Trash2 size={13} />
-                  <span>Delete Application</span>
-                </button>
+                {canDeleteLeads && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSingleLead(selectedCandidateDetail)}
+                    disabled={isDeletingLeads}
+                    className="px-3 py-1.5 rounded-lg border border-red-500/30 bg-red-50 dark:bg-red-500/10 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 transition-colors inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    title="Permanently delete this application"
+                  >
+                    <Trash2 size={13} />
+                    <span>Delete Application</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedCandidateDetail(null)}
@@ -3664,6 +3827,40 @@ export default function HotLeads() {
                       placeholder="https://meet.google.com/... or office location"
                       className="w-full text-xs px-2.5 py-1.5 rounded-lg border border-gray-300 dark:border-white/[0.12] bg-white dark:bg-[#111] text-slate-900 dark:text-white outline-none"
                     />
+                  </div>
+                </div>
+              )}
+
+              {/* Rejection / Not Shortlisted Reason */}
+              {(statusChangePrompt.targetStatus === 'Rejected' || statusChangePrompt.targetStatus === 'On Hold') && (
+                <div className="rounded-xl border border-rose-500/25 bg-rose-500/5 p-3.5 space-y-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400 block">
+                    Reason for {statusChangePrompt.targetStatus === 'Rejected' ? 'Rejection / Not Shortlisted' : 'Hold'} (Visible in Candidate Login)
+                  </label>
+                  <input
+                    type="text"
+                    value={statusPromptReason}
+                    onChange={(e) => setStatusPromptReason(e.target.value)}
+                    placeholder="e.g. Skill mismatch, Salary expectation high, Experience below requirement..."
+                    className="w-full text-xs px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-white dark:bg-[#111] text-slate-900 dark:text-white outline-none focus:border-rose-500"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      'Skill mismatch',
+                      'Experience below requirement',
+                      'Salary expectation high',
+                      'Location mismatch',
+                      'Position filled',
+                    ].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setStatusPromptReason(preset)}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      >
+                        + {preset}
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}

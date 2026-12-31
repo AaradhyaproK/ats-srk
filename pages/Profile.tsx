@@ -1,12 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, db } from '../services/firebase';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useMessageBox } from '../components/MessageBox';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
+import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
 import { sendWhatsAppMessage } from '../services/waSenderService';
 import WhatsAppConnectModal from '../components/WhatsAppConnectModal';
-import { User, Phone, Mail, Key, ShieldCheck, QrCode, Save, Send, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { User, Phone, Mail, Key, ShieldCheck, QrCode, Save, Send, Sparkles, CheckCircle2, AlertTriangle, PenTool, Upload, Trash2, BadgeCheck, Users, ArrowRight } from 'lucide-react';
 
 export const SKILL_OPTIONS = [
   "HTML", "CSS", "React", "Node.js", "JavaScript", "TypeScript", "Java",
@@ -25,11 +27,18 @@ export const JOB_CATEGORIES = [
 
 const Profile: React.FC = () => {
   const { isDark } = useTheme();
+  const { userProfile, refreshProfile } = useAuth();
+  const isPrimary = isPrimaryRecruiter(userProfile);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingSignature, setSavingSignature] = useState(false);
   const { userId } = useParams<{ userId: string }>();
   const navigate = useNavigate();
   const messageBox = useMessageBox();
+  const sigCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const sigFileInputRef = useRef<HTMLInputElement | null>(null);
+  const isDrawingRef = useRef(false);
+  const [hasDrawnSignature, setHasDrawnSignature] = useState(false);
 
   const [formData, setFormData] = useState({
     displayName: '',
@@ -37,7 +46,8 @@ const Profile: React.FC = () => {
     phoneNumber: '',
     photoURL: '',
     whatsappSessionId: '',
-    whatsappSessionPasscode: ''
+    whatsappSessionPasscode: '',
+    recruiterSignature: ''
   });
 
   // WhatsApp Testing States
@@ -71,7 +81,8 @@ const Profile: React.FC = () => {
             phoneNumber: profileInfo.phoneNumber || userInfo.phone || userInfo.phoneNumber || '',
             photoURL: profileInfo.photoURL || userInfo.profilePhotoURL || '',
             whatsappSessionId: profileInfo.whatsappSessionId || userInfo.whatsappSessionId || '',
-            whatsappSessionPasscode: profileInfo.whatsappSessionPasscode || userInfo.whatsappSessionPasscode || ''
+            whatsappSessionPasscode: profileInfo.whatsappSessionPasscode || userInfo.whatsappSessionPasscode || '',
+            recruiterSignature: profileInfo.recruiterSignature || userInfo.recruiterSignature || ''
           });
         } catch (err) {
           console.error("Error fetching profile:", err);
@@ -103,6 +114,7 @@ const Profile: React.FC = () => {
         phone: formData.phoneNumber.trim(),
         whatsappSessionId: formData.whatsappSessionId.trim(),
         whatsappSessionPasscode: formData.whatsappSessionPasscode.trim(),
+        recruiterSignature: formData.recruiterSignature || '',
         updatedAt: new Date().toISOString()
       };
 
@@ -110,6 +122,7 @@ const Profile: React.FC = () => {
         setDoc(doc(db, 'profiles', user.uid), updatedData, { merge: true }),
         setDoc(doc(db, 'users', user.uid), updatedData, { merge: true })
       ]);
+      await refreshProfile();
 
       messageBox.showSuccess('✅ Profile details saved successfully!');
     } catch (err: any) {
@@ -117,6 +130,124 @@ const Profile: React.FC = () => {
       messageBox.showError(`Failed to save profile: ${err?.message || 'Unknown error'}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSignatureImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      messageBox.showError('Please upload a PNG, JPG, or WebP signature image.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 420;
+        const maxH = 140;
+        const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
+        const w = Math.max(1, Math.round(img.width * ratio));
+        const h = Math.max(1, Math.round(img.height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = canvas.toDataURL('image/png');
+        setFormData((prev) => ({ ...prev, recruiterSignature: dataUrl }));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const getCanvasCoords = (canvas: HTMLCanvasElement, e: React.MouseEvent | React.TouchEvent) => {
+    const rect = canvas.getBoundingClientRect();
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    return {
+      x: ((clientX - rect.left) / rect.width) * canvas.width,
+      y: ((clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const handleSigStart = (e: React.MouseEvent | React.TouchEvent) => {
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    isDrawingRef.current = true;
+    const { x, y } = getCanvasCoords(canvas, e);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  };
+
+  const handleSigMove = (e: React.MouseEvent | React.TouchEvent) => {
+    if (!isDrawingRef.current) return;
+    const canvas = sigCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { x, y } = getCanvasCoords(canvas, e);
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#111215';
+    ctx.lineTo(x, y);
+    ctx.stroke();
+    setHasDrawnSignature(true);
+  };
+
+  const handleSigEnd = () => {
+    if (!isDrawingRef.current) return;
+    isDrawingRef.current = false;
+    const canvas = sigCanvasRef.current;
+    if (canvas && hasDrawnSignature) {
+      setFormData((prev) => ({ ...prev, recruiterSignature: canvas.toDataURL('image/png') }));
+    }
+  };
+
+  const handleClearSigPad = () => {
+    const canvas = sigCanvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    setHasDrawnSignature(false);
+  };
+
+  const handleSaveSignature = async (sigOverride?: string) => {
+    const user = auth.currentUser;
+    if (!user) {
+      messageBox.showError('User authentication required');
+      return;
+    }
+    const sigToSave = sigOverride !== undefined ? sigOverride : formData.recruiterSignature;
+    setSavingSignature(true);
+    try {
+      const sigData = {
+        recruiterSignature: sigToSave || '',
+        updatedAt: new Date().toISOString(),
+      };
+      await Promise.all([
+        setDoc(doc(db, 'profiles', user.uid), sigData, { merge: true }),
+        setDoc(doc(db, 'users', user.uid), sigData, { merge: true }),
+      ]);
+      await refreshProfile();
+      messageBox.showSuccess(
+        sigToSave
+          ? '✅ Recruiter signature saved! It will appear on all payment receipts with the SRK Verified badge.'
+          : '✅ Recruiter signature removed.'
+      );
+    } catch (err: any) {
+      console.error('Error saving signature:', err);
+      messageBox.showError(`Failed to save signature: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setSavingSignature(false);
     }
   };
 
@@ -233,6 +364,17 @@ const Profile: React.FC = () => {
                 {isWaConfigured ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
                 <span>{isWaConfigured ? 'WhatsApp Configured' : 'WhatsApp Setup Pending'}</span>
               </span>
+              {isPrimary && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/recruiter/team')}
+                  className="px-3 py-1 rounded-xl text-[11px] font-bold bg-[#111215] text-white hover:bg-[#202227] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Users size={13} className="text-[#D4F82C]" />
+                  <span>Manage Sub-Recruiters &amp; Feature Access</span>
+                  <ArrowRight size={12} />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -334,7 +476,145 @@ const Profile: React.FC = () => {
           </form>
         </div>
 
-        {/* SECTION 2: WhatsApp Session & Task Manager Credentials */}
+        {/* SECTION 2: Recruiter Signature for Payment Receipts */}
+        <div className={`rounded-3xl border p-6 sm:p-8 shadow-xl space-y-6 ${
+          isDark ? 'bg-[#000] border-white/[0.11]' : 'bg-white border-slate-200'
+        }`}>
+          <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4 ${
+            isDark ? 'border-white/[0.11]' : 'border-slate-100'
+          }`}>
+            <div className="flex items-center gap-3">
+              <div className={`w-10 h-10 rounded-xl border flex items-center justify-center ${
+                isDark ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 border-emerald-200 text-emerald-600'
+              }`}>
+                <PenTool size={20} />
+              </div>
+              <div>
+                <h2 className={`text-lg font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>Authorised Recruiter Signature</h2>
+                <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  Upload or draw your signature once — it will automatically appear on all payment receipts with the SRK Verified badge.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+              <BadgeCheck size={14} className="text-emerald-600" />
+              <span>SRK Verified Receipt Stamp</span>
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Upload or Draw */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                  Upload or Draw Signature
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={sigFileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleSignatureImageUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => sigFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    <Upload size={13} />
+                    <span>Upload Image</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearSigPad}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                      isDark ? 'border-white/15 text-slate-300 hover:bg-white/5' : 'border-slate-300 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    Clear Pad
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border-2 border-dashed border-slate-300 bg-white overflow-hidden">
+                <canvas
+                  ref={sigCanvasRef}
+                  width={420}
+                  height={140}
+                  onMouseDown={handleSigStart}
+                  onMouseMove={handleSigMove}
+                  onMouseUp={handleSigEnd}
+                  onMouseLeave={handleSigEnd}
+                  onTouchStart={handleSigStart}
+                  onTouchMove={handleSigMove}
+                  onTouchEnd={handleSigEnd}
+                  className="w-full h-32 cursor-crosshair touch-none block"
+                />
+              </div>
+              <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                Tip: Upload a transparent PNG or sign cleanly in the box above using your mouse or trackpad.
+              </p>
+            </div>
+
+            {/* Live Receipt Stamp Preview */}
+            <div className="space-y-3">
+              <span className={`text-xs font-bold uppercase tracking-wider block ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                Receipt Signatory Preview
+              </span>
+              <div className="rounded-2xl border border-[#E4E7DC] bg-[#FCFBF7] p-5 flex flex-col items-center justify-center text-center min-h-[156px]">
+                <p className="text-xs font-bold text-[#111215]">SRK Placement &amp; Multiservices</p>
+                <div className="h-14 flex items-center justify-center my-1.5">
+                  {formData.recruiterSignature ? (
+                    <img
+                      src={formData.recruiterSignature}
+                      alt="Recruiter Signature Preview"
+                      className="max-h-12 max-w-[180px] object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] italic text-slate-400">No signature uploaded yet</span>
+                  )}
+                </div>
+                <div className="w-40 border-t border-[#111215]/40 pt-1">
+                  <p className="text-[11px] font-semibold text-[#111215]">Authorised signatory</p>
+                </div>
+                <span className="mt-2 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-500/40 text-emerald-700 text-[10px] font-extrabold tracking-wide">
+                  <BadgeCheck size={12} className="text-emerald-600" />
+                  <span>SRK VERIFIED</span>
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                {formData.recruiterSignature && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormData((prev) => ({ ...prev, recruiterSignature: '' }));
+                      handleClearSigPad();
+                      handleSaveSignature('');
+                    }}
+                    disabled={savingSignature}
+                    className="px-4 py-2 rounded-2xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 size={14} />
+                    <span>Remove</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleSaveSignature()}
+                  disabled={savingSignature}
+                  className="px-5 py-2 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-lg shadow-emerald-600/20 cursor-pointer disabled:opacity-50"
+                >
+                  <Save size={14} />
+                  <span>{savingSignature ? 'Saving...' : 'Save Signature'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* SECTION 3: WhatsApp Session & Task Manager Credentials */}
         <div className={`rounded-3xl border p-6 sm:p-8 shadow-xl space-y-6 ${
           isDark ? 'bg-[#000] border-white/[0.11]' : 'bg-white border-slate-200'
         }`}>

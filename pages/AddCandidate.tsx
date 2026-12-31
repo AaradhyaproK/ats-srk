@@ -29,7 +29,8 @@ import {
   Building,
   Award,
   Ban,
-  MessageSquare
+  MessageSquare,
+  Wand2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useMessageBox } from '../components/MessageBox';
@@ -54,6 +55,7 @@ import {
 import { LocationCityInput } from '../components/LocationCityInput';
 import { EducationInput } from '../components/EducationInput';
 import { QuickFieldNotesHelper } from '../components/QuickFieldNotesHelper';
+import { parsePastedCandidateDetails } from '../utils/candidatePasteParser';
 
 type TabMode = 'upload' | 'manual' | 'bulk';
 
@@ -113,6 +115,9 @@ export const AddCandidate: React.FC = () => {
   const navigate = useNavigate();
 
   const [activeTab, setActiveTab] = useState<TabMode>('upload');
+  const [candidateCategory, setCandidateCategory] = useState<'enrolled' | 'non_enrolled'>('enrolled');
+  const [offlineSigned, setOfflineSigned] = useState(false);
+  const [pasteBoxText, setPasteBoxText] = useState('');
 
   // Single File Upload State
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -126,6 +131,7 @@ export const AddCandidate: React.FC = () => {
 
   // Manual Candidate Form State (SRK Training Centre & Job Placement Candidate Details)
   const [manualForm, setManualForm] = useState({
+    enrollmentNumber: '',
     name: '',
     email: '',
     phone: '',
@@ -164,6 +170,7 @@ export const AddCandidate: React.FC = () => {
     referenceGivenBy: '',
     registrationAmount: '',
     paymentMode: 'Cash',
+    enrollmentPlan: '1 Year Enrollment',
     summary: '',
     notes: '',
     preferredScreeningLanguage: 'English' as 'English' | 'Hindi' | 'Marathi',
@@ -225,13 +232,12 @@ export const AddCandidate: React.FC = () => {
       }
 
       const normalizedPhone = normalizeTenDigitMobile(profile.phone);
-      const generatedEnrollNo = await generateUniqueEnrollmentNumber().catch(() => '');
 
       // Immediately populate form state so the recruiter sees extracted details in ~150ms!
       setParsedCandidate({
         ...profile,
         phone: normalizedPhone,
-        enrollmentNumber: generatedEnrollNo,
+        enrollmentNumber: '', // Entered manually by recruiter for Enrolled candidates
         currentSalaryType: 'In-Hand',
         currentSalaryPeriod: 'Per Month',
         expectedSalaryType: 'In-Hand',
@@ -313,6 +319,13 @@ export const AddCandidate: React.FC = () => {
       return;
     }
 
+    const isEnrolled = candidateCategory === 'enrolled';
+    const manualEnrollNo = (parsedCandidate.enrollmentNumber || '').trim();
+    if (isEnrolled && !manualEnrollNo) {
+      messageBox.showError('Please enter Enrollment Number manually for an Enrolled Candidate.');
+      return;
+    }
+
     setIsProcessing(true);
 
     try {
@@ -325,9 +338,16 @@ export const AddCandidate: React.FC = () => {
         setUploadedResumeUrl(finalResumeUrl);
       }
 
-      setProcessStep('Generating unique enrollment ID & saving candidate...');
-      const enrollmentNumber = (parsedCandidate.enrollmentNumber || '').trim() || (await generateUniqueEnrollmentNumber());
-      const signatureToken = generateSignatureToken();
+      const needsOnlineSign = isEnrolled && !offlineSigned;
+      setProcessStep(
+        needsOnlineSign
+          ? 'Saving enrolled candidate & generating consent link...'
+          : isEnrolled
+          ? 'Saving enrolled candidate (Offline Signed)...'
+          : 'Saving candidate to General Pool...'
+      );
+      const enrollmentNumber = isEnrolled ? manualEnrollNo : '';
+      const signatureToken = needsOnlineSign ? generateSignatureToken() : '';
       const curType = (parsedCandidate.currentSalaryType as 'CTC' | 'In-Hand') || 'In-Hand';
       const curPeriod = (parsedCandidate.currentSalaryPeriod as 'Per Month' | 'Per Year') || 'Per Month';
       const expType = (parsedCandidate.expectedSalaryType as 'CTC' | 'In-Hand') || 'In-Hand';
@@ -363,6 +383,8 @@ export const AddCandidate: React.FC = () => {
           sectors: parsedCandidate.sector ? [parsedCandidate.sector] : [],
           preferredScreeningLanguage: parsedCandidate.preferredScreeningLanguage || 'English',
           aiCallConsentStatus: parsedCandidate.aiCallConsentStatus || 'pending',
+          recruiterSignature: userProfile?.recruiterSignature || '',
+          ...(isEnrolled && offlineSigned ? { signedOffline: true } : {}),
         },
         resumeText: rawResumeText,
         resumeUrl: finalResumeUrl,
@@ -373,7 +395,8 @@ export const AddCandidate: React.FC = () => {
         source: 'resume_dump',
         enrollmentNumber,
         signatureToken,
-        requireEnrollmentSignature: true
+        requireEnrollmentSignature: needsOnlineSign,
+        candidateType: candidateCategory
       });
 
       try { sessionStorage.removeItem('srk_candidates_pool_cache_v1'); } catch {}
@@ -382,11 +405,17 @@ export const AddCandidate: React.FC = () => {
         email: parsedCandidate.email || '',
         phone: parsedCandidate.whatsappNo || parsedCandidate.phone || '',
         id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined,
-        enrollmentNumber,
-        signatureLink: getEnrollmentSignatureLink(signatureToken)
+        enrollmentNumber: isEnrolled ? enrollmentNumber : undefined,
+        signatureLink: needsOnlineSign && signatureToken ? getEnrollmentSignatureLink(signatureToken) : undefined
       });
 
-      messageBox.showSuccess(`Candidate "${parsedCandidate.name}" saved successfully to resume pool!`);
+      messageBox.showSuccess(
+        needsOnlineSign
+          ? `Enrolled candidate "${parsedCandidate.name}" saved! Share the onboarding & consent link.`
+          : isEnrolled
+          ? `Enrolled candidate "${parsedCandidate.name}" activated (Offline Signed)!`
+          : `Candidate "${parsedCandidate.name}" saved to General Pool (Non-Enrolled)!`
+      );
       // Reset upload pane
       setSelectedFile(null);
       setParsedCandidate(null);
@@ -420,6 +449,12 @@ export const AddCandidate: React.FC = () => {
     const cleanManualWhatsapp = normalizeTenDigitMobile(manualForm.whatsappNo);
     if (cleanManualWhatsapp && cleanManualWhatsapp.length !== 10) {
       messageBox.showError('WhatsApp Number must be exact 10 digits.');
+      return;
+    }
+    const isEnrolled = candidateCategory === 'enrolled';
+    const manualEnrollNo = manualForm.enrollmentNumber.trim();
+    if (isEnrolled && !manualEnrollNo) {
+      messageBox.showError('Please enter Enrollment Number manually for an Enrolled Candidate.');
       return;
     }
 
@@ -514,13 +549,15 @@ export const AddCandidate: React.FC = () => {
         referenceGivenBy: manualForm.referenceGivenBy.trim(),
         registrationAmount: manualForm.registrationAmount.trim(),
         paymentMode: manualForm.paymentMode,
+        enrollmentPlan: manualForm.enrollmentPlan,
         photoUrl,
         parsingMethod: 'deterministic',
         parserVersion: 1
       };
 
-      const enrollmentNumber = await generateUniqueEnrollmentNumber();
-      const signatureToken = generateSignatureToken();
+      const needsOnlineSign = isEnrolled && !offlineSigned;
+      const enrollmentNumber = isEnrolled ? manualEnrollNo : '';
+      const signatureToken = needsOnlineSign ? generateSignatureToken() : '';
       const savedCandidateId = await saveResumeDumpCandidate({
         recruiterUID: recruiterUid,
         teamId: (userProfile as any)?.teamId || undefined,
@@ -530,7 +567,11 @@ export const AddCandidate: React.FC = () => {
           email: user.email || '',
           role: userProfile?.role || 'recruiter'
         } : undefined,
-        profile: profilePayload,
+        profile: {
+          ...profilePayload,
+          recruiterSignature: userProfile?.recruiterSignature || '',
+          ...(isEnrolled && offlineSigned ? { signedOffline: true } : {}),
+        },
         resumeText,
         resumeUrl,
         fileName: fileName || 'manual_profile.txt',
@@ -540,7 +581,8 @@ export const AddCandidate: React.FC = () => {
         source: 'resume_dump',
         enrollmentNumber,
         signatureToken,
-        requireEnrollmentSignature: true
+        requireEnrollmentSignature: needsOnlineSign,
+        candidateType: candidateCategory
       });
 
       try { sessionStorage.removeItem('srk_candidates_pool_cache_v1'); } catch {}
@@ -549,14 +591,21 @@ export const AddCandidate: React.FC = () => {
         email: manualForm.email,
         phone: manualForm.whatsappNo || manualForm.phone || '',
         id: typeof savedCandidateId === 'string' ? savedCandidateId : undefined,
-        enrollmentNumber,
-        signatureLink: getEnrollmentSignatureLink(signatureToken)
+        enrollmentNumber: isEnrolled ? enrollmentNumber : undefined,
+        signatureLink: needsOnlineSign && signatureToken ? getEnrollmentSignatureLink(signatureToken) : undefined
       });
 
-      messageBox.showSuccess(`Candidate "${manualForm.name}" registered successfully!`);
+      messageBox.showSuccess(
+        needsOnlineSign
+          ? `Enrolled candidate "${manualForm.name}" registered successfully!`
+          : isEnrolled
+          ? `Enrolled candidate "${manualForm.name}" activated (Offline Signed)!`
+          : `Candidate "${manualForm.name}" saved to General Pool (Non-Enrolled)!`
+      );
 
       // Reset form
       setManualForm({
+        enrollmentNumber: '',
         name: '',
         email: '',
         phone: '',
@@ -595,6 +644,7 @@ export const AddCandidate: React.FC = () => {
         referenceGivenBy: '',
         registrationAmount: '',
         paymentMode: 'Cash',
+        enrollmentPlan: '1 Year Enrollment',
         summary: '',
         notes: '',
         preferredScreeningLanguage: 'English'
@@ -652,7 +702,10 @@ export const AddCandidate: React.FC = () => {
             email: user.email || '',
             role: userProfile?.role || 'recruiter'
           } : undefined,
-          profile: result.profile,
+          profile: {
+            ...result.profile,
+            recruiterSignature: userProfile?.recruiterSignature || '',
+          },
           resumeText: result.resumeText,
           resumeUrl: result.resumeUrl,
           fileName: items[i].file.name,
@@ -784,11 +837,46 @@ export const AddCandidate: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-[#575A51]">
-              <span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 border border-[#E4E7DC] bg-[#F8F9F5] text-xs font-medium">
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                <span>Standardized selectors enabled for City, Education, Department & Gender</span>
-              </span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[#575A51]">
+              <div className="inline-flex items-center rounded-full bg-[#F8F9F5] p-1 border border-[#E4E7DC]">
+                <button
+                  type="button"
+                  onClick={() => setCandidateCategory('enrolled')}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    candidateCategory === 'enrolled'
+                      ? 'bg-[#111215] text-white shadow-xs'
+                      : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
+                >
+                  <span>Enrolled Candidate</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCandidateCategory('non_enrolled')}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    candidateCategory === 'non_enrolled'
+                      ? 'bg-[#111215] text-white shadow-xs'
+                      : 'text-[#575A51] hover:text-[#111215]'
+                  }`}
+                >
+                  <span>General Pool (Non-Enrolled)</span>
+                </button>
+              </div>
+              {candidateCategory === 'enrolled' && (
+                <button
+                  type="button"
+                  onClick={() => setOfflineSigned((prev) => !prev)}
+                  className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    offlineSigned
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-[#E4E7DC] bg-white text-[#575A51] hover:text-[#111215]'
+                  }`}
+                  title="Skip online consent signature & PDF storage when candidate already signed offline on paper"
+                >
+                  <CheckCircle2 className={`w-3.5 h-3.5 ${offlineSigned ? 'text-emerald-600' : 'text-[#73766C]'}`} />
+                  <span>{offlineSigned ? 'Offline Signed (No Doc)' : 'Offline Sign'}</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -803,7 +891,12 @@ export const AddCandidate: React.FC = () => {
               <div className="flex items-center gap-3">
                 <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                 <div className="text-xs sm:text-sm">
-                  <strong className="text-[#111215] font-bold">{lastSavedCandidate.name}</strong> saved — pending candidate consent signature.
+                  <strong className="text-[#111215] font-bold">{lastSavedCandidate.name}</strong>{' '}
+                  {lastSavedCandidate.signatureLink
+                    ? 'saved — pending candidate consent signature.'
+                    : lastSavedCandidate.enrollmentNumber
+                    ? 'saved & activated (Offline Signed — no online document needed).'
+                    : 'saved to General Pool (Non-Enrolled).'}
                   {lastSavedCandidate.email && (
                     <span className="text-[#575A51] ml-1.5 text-xs">({lastSavedCandidate.email})</span>
                   )}
@@ -1066,20 +1159,22 @@ export const AddCandidate: React.FC = () => {
                   ) : (
                     <div className="space-y-4">
                       {/* Enrollment Number & Name */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                        <div>
-                          <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                            Enrollment No. (DDMMYY-NN)
-                          </label>
-                          <input
-                            type="text"
-                            value={parsedCandidate.enrollmentNumber || ''}
-                            onChange={(e) => setParsedCandidate({ ...parsedCandidate, enrollmentNumber: e.target.value.trim() })}
-                            placeholder="e.g. 271226-01"
-                            className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs font-mono font-bold text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
+                      <div className={`grid grid-cols-1 ${candidateCategory === 'enrolled' ? 'sm:grid-cols-3' : ''} gap-3.5`}>
+                        {candidateCategory === 'enrolled' && (
+                          <div>
+                            <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                              Enrollment No. * (Manual)
+                            </label>
+                            <input
+                              type="text"
+                              value={parsedCandidate.enrollmentNumber || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, enrollmentNumber: e.target.value })}
+                              placeholder="Enter Enrollment No."
+                              className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs font-mono font-bold text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                            />
+                          </div>
+                        )}
+                        <div className={candidateCategory === 'enrolled' ? 'sm:col-span-2' : ''}>
                           <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
                             Full Name *
                           </label>
@@ -1394,30 +1489,45 @@ export const AddCandidate: React.FC = () => {
                               className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
                             />
                           </div>
-                          <div>
-                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Registration Amount (₹)</label>
-                            <input
-                              type="text"
-                              placeholder="E.g. 500"
-                              value={parsedCandidate.registrationAmount || ''}
-                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, registrationAmount: e.target.value })}
-                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
-                            />
-                          </div>
-                          <div>
-                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Mode of Payment</label>
-                            <select
-                              value={parsedCandidate.paymentMode || 'Cash'}
-                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, paymentMode: e.target.value })}
-                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
-                            >
-                              <option value="Cash">Cash</option>
-                              <option value="UPI / GPay / PhonePe">UPI / GPay / PhonePe</option>
-                              <option value="Bank Transfer / NEFT">Bank Transfer / NEFT</option>
-                              <option value="Card">Card</option>
-                              <option value="Free / Waived">Free / Waived</option>
-                            </select>
-                          </div>
+                          {candidateCategory === 'enrolled' && (
+                            <>
+                              <div>
+                                <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Enrollment Plan</label>
+                                <select
+                                  value={(parsedCandidate as any).enrollmentPlan || '1 Year Enrollment'}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, enrollmentPlan: e.target.value } as any)}
+                                  className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs font-semibold text-[#111215] outline-none focus:border-[#111215]"
+                                >
+                                  <option value="1 Year Enrollment">1 Year Enrollment</option>
+                                  <option value="Lifetime Enrollment">Lifetime Enrollment</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Enrollment Amount (₹)</label>
+                                <input
+                                  type="text"
+                                  placeholder="E.g. 500"
+                                  value={parsedCandidate.registrationAmount || ''}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, registrationAmount: e.target.value })}
+                                  className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Mode of Payment</label>
+                                <select
+                                  value={parsedCandidate.paymentMode || 'Cash'}
+                                  onChange={(e) => setParsedCandidate({ ...parsedCandidate, paymentMode: e.target.value })}
+                                  className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                                >
+                                  <option value="Cash">Cash</option>
+                                  <option value="UPI / GPay / PhonePe">UPI / GPay / PhonePe</option>
+                                  <option value="Bank Transfer / NEFT">Bank Transfer / NEFT</option>
+                                  <option value="Card">Card</option>
+                                  <option value="Free / Waived">Free / Waived</option>
+                                </select>
+                              </div>
+                            </>
+                          )}
                           <div>
                             <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 1 Name</label>
                             <input
@@ -1543,12 +1653,147 @@ export const AddCandidate: React.FC = () => {
               </p>
             </div>
 
+            {/* Quick Paste Candidate Details Box (100% Local, No API) */}
+            <div className="rounded-2xl border border-[#E4E7DC] bg-[#F8F9F5] p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#5B7A00]" />
+                  <span className="text-xs font-bold text-[#111215]">
+                    Quick Paste Candidate Details (Local Auto-Fill — No API)
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {pasteBoxText && (
+                    <button
+                      type="button"
+                      onClick={() => setPasteBoxText('')}
+                      className="text-[11px] font-semibold text-[#575A51] hover:text-[#111215] cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const parsed = parsePastedCandidateDetails(pasteBoxText);
+                      setManualForm((prev) => ({
+                        ...prev,
+                        ...(parsed.enrollmentNumber ? { enrollmentNumber: parsed.enrollmentNumber } : {}),
+                        ...(parsed.name ? { name: parsed.name } : {}),
+                        ...(parsed.email ? { email: parsed.email } : {}),
+                        ...(parsed.phone ? { phone: parsed.phone } : {}),
+                        ...(parsed.whatsappNo ? { whatsappNo: parsed.whatsappNo } : {}),
+                        ...(parsed.location ? { location: parsed.location } : {}),
+                        ...(parsed.state ? { state: parsed.state } : {}),
+                        ...(parsed.residentialAddress ? { residentialAddress: parsed.residentialAddress } : {}),
+                        ...(parsed.educationDegree ? { educationDegree: parsed.educationDegree } : {}),
+                        ...(parsed.totalExperienceYears ? { totalExperienceYears: parsed.totalExperienceYears } : {}),
+                        ...(parsed.experienceMonths ? { experienceMonths: parsed.experienceMonths } : {}),
+                        ...(parsed.currentTitle ? { currentTitle: parsed.currentTitle } : {}),
+                        ...(parsed.currentCompanyName ? { currentCompanyName: parsed.currentCompanyName } : {}),
+                        ...(parsed.reference1Name ? { reference1Name: parsed.reference1Name } : {}),
+                        ...(parsed.reference1Mobile ? { reference1Mobile: parsed.reference1Mobile } : {}),
+                        ...(parsed.reference2Name ? { reference2Name: parsed.reference2Name } : {}),
+                        ...(parsed.reference2Mobile ? { reference2Mobile: parsed.reference2Mobile } : {}),
+                        ...(parsed.referenceGivenBy ? { referenceGivenBy: parsed.referenceGivenBy } : {}),
+                        ...(parsed.currentSalary ? { currentSalary: parsed.currentSalary } : {}),
+                        ...(parsed.currentSalaryAmount ? { currentSalaryAmount: parsed.currentSalaryAmount } : {}),
+                        ...(parsed.currentSalaryType ? { currentSalaryType: parsed.currentSalaryType } : {}),
+                        ...(parsed.currentSalaryPeriod ? { currentSalaryPeriod: parsed.currentSalaryPeriod } : {}),
+                        ...(parsed.expectedSalary ? { expectedSalary: parsed.expectedSalary } : {}),
+                        ...(parsed.expectedSalaryAmount ? { expectedSalaryAmount: parsed.expectedSalaryAmount } : {}),
+                        ...(parsed.expectedSalaryType ? { expectedSalaryType: parsed.expectedSalaryType } : {}),
+                        ...(parsed.expectedSalaryPeriod ? { expectedSalaryPeriod: parsed.expectedSalaryPeriod } : {}),
+                        ...(parsed.noticePeriod ? { noticePeriod: parsed.noticePeriod } : {}),
+                        ...(parsed.skills ? { skills: parsed.skills } : {}),
+                        ...(parsed.dob ? { dob: parsed.dob } : {}),
+                        ...(parsed.gender ? { gender: parsed.gender } : {}),
+                        ...(parsed.maritalStatus ? { maritalStatus: parsed.maritalStatus } : {}),
+                        ...(parsed.registrationAmount ? { registrationAmount: parsed.registrationAmount } : {}),
+                        ...(parsed.paymentMode ? { paymentMode: parsed.paymentMode } : {}),
+                      }));
+                      messageBox.showSuccess('Candidate details auto-filled locally!');
+                    }}
+                    disabled={!pasteBoxText.trim()}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#111215] px-3 text-[11px] font-semibold text-white hover:bg-[#202227] disabled:opacity-40 cursor-pointer"
+                  >
+                    <Wand2 className="w-3 h-3 text-[#D4F82C]" />
+                    <span>Auto-Fill Fields</span>
+                  </button>
+                </div>
+              </div>
+              <textarea
+                rows={4}
+                value={pasteBoxText}
+                onChange={(e) => {
+                  const nextText = e.target.value;
+                  setPasteBoxText(nextText);
+                  if (nextText.includes(':') && nextText.split('\n').length >= 3) {
+                    const parsed = parsePastedCandidateDetails(nextText);
+                    setManualForm((prev) => ({
+                      ...prev,
+                      ...(parsed.enrollmentNumber ? { enrollmentNumber: parsed.enrollmentNumber } : {}),
+                      ...(parsed.name ? { name: parsed.name } : {}),
+                      ...(parsed.email ? { email: parsed.email } : {}),
+                      ...(parsed.phone ? { phone: parsed.phone } : {}),
+                      ...(parsed.whatsappNo ? { whatsappNo: parsed.whatsappNo } : {}),
+                      ...(parsed.location ? { location: parsed.location } : {}),
+                      ...(parsed.state ? { state: parsed.state } : {}),
+                      ...(parsed.residentialAddress ? { residentialAddress: parsed.residentialAddress } : {}),
+                      ...(parsed.educationDegree ? { educationDegree: parsed.educationDegree } : {}),
+                      ...(parsed.totalExperienceYears ? { totalExperienceYears: parsed.totalExperienceYears } : {}),
+                      ...(parsed.experienceMonths ? { experienceMonths: parsed.experienceMonths } : {}),
+                      ...(parsed.currentTitle ? { currentTitle: parsed.currentTitle } : {}),
+                      ...(parsed.currentCompanyName ? { currentCompanyName: parsed.currentCompanyName } : {}),
+                      ...(parsed.reference1Name ? { reference1Name: parsed.reference1Name } : {}),
+                      ...(parsed.reference1Mobile ? { reference1Mobile: parsed.reference1Mobile } : {}),
+                      ...(parsed.reference2Name ? { reference2Name: parsed.reference2Name } : {}),
+                      ...(parsed.reference2Mobile ? { reference2Mobile: parsed.reference2Mobile } : {}),
+                      ...(parsed.referenceGivenBy ? { referenceGivenBy: parsed.referenceGivenBy } : {}),
+                      ...(parsed.currentSalary ? { currentSalary: parsed.currentSalary } : {}),
+                      ...(parsed.currentSalaryAmount ? { currentSalaryAmount: parsed.currentSalaryAmount } : {}),
+                      ...(parsed.currentSalaryType ? { currentSalaryType: parsed.currentSalaryType } : {}),
+                      ...(parsed.currentSalaryPeriod ? { currentSalaryPeriod: parsed.currentSalaryPeriod } : {}),
+                      ...(parsed.expectedSalary ? { expectedSalary: parsed.expectedSalary } : {}),
+                      ...(parsed.expectedSalaryAmount ? { expectedSalaryAmount: parsed.expectedSalaryAmount } : {}),
+                      ...(parsed.expectedSalaryType ? { expectedSalaryType: parsed.expectedSalaryType } : {}),
+                      ...(parsed.expectedSalaryPeriod ? { expectedSalaryPeriod: parsed.expectedSalaryPeriod } : {}),
+                      ...(parsed.noticePeriod ? { noticePeriod: parsed.noticePeriod } : {}),
+                      ...(parsed.skills ? { skills: parsed.skills } : {}),
+                      ...(parsed.dob ? { dob: parsed.dob } : {}),
+                      ...(parsed.gender ? { gender: parsed.gender } : {}),
+                      ...(parsed.maritalStatus ? { maritalStatus: parsed.maritalStatus } : {}),
+                      ...(parsed.registrationAmount ? { registrationAmount: parsed.registrationAmount } : {}),
+                      ...(parsed.paymentMode ? { paymentMode: parsed.paymentMode } : {}),
+                    }));
+                  }
+                }}
+                placeholder={'Paste candidate details here (e.g. Candidate Name : Rohan Deshmukh, Candidate Mob. No: +91 98765 43210, Current Location : Pune, Maharashtra, Current CTC : 6.5 LPA...)'}
+                className="w-full rounded-xl border border-[#E4E7DC] bg-white p-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] outline-none"
+              />
+            </div>
+
             {/* Section 1: Basic Identity */}
             <div className="space-y-3 pt-1 border-t border-[#E4E7DC]">
               <p className="text-[11px] uppercase text-[#73766C] font-bold tracking-wider pt-2">
                 1. Personal Details & Identity
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                {candidateCategory === 'enrolled' && (
+                  <div>
+                    <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                      Enrollment No. * (Manual)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Enter Enrollment No."
+                      value={manualForm.enrollmentNumber}
+                      onChange={(e) => setManualForm({ ...manualForm, enrollmentNumber: e.target.value })}
+                      className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs font-mono font-bold text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
                     Full Name *
@@ -2032,34 +2277,51 @@ export const AddCandidate: React.FC = () => {
                     className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
                   />
                 </div>
-                <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
-                    Amount for Registration (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="E.g. 500"
-                    value={manualForm.registrationAmount}
-                    onChange={(e) => setManualForm({ ...manualForm, registrationAmount: e.target.value })}
-                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
-                    Mode of Payment
-                  </label>
-                  <select
-                    value={manualForm.paymentMode}
-                    onChange={(e) => setManualForm({ ...manualForm, paymentMode: e.target.value })}
-                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white cursor-pointer font-medium"
-                  >
-                    <option value="Cash">Cash</option>
-                    <option value="UPI / GPay / PhonePe">UPI / GPay / PhonePe</option>
-                    <option value="Bank Transfer / NEFT">Bank Transfer / NEFT</option>
-                    <option value="Card">Card</option>
-                    <option value="Free / Waived">Free / Waived</option>
-                  </select>
-                </div>
+                {candidateCategory === 'enrolled' && (
+                  <>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
+                        Enrollment Plan
+                      </label>
+                      <select
+                        value={manualForm.enrollmentPlan}
+                        onChange={(e) => setManualForm({ ...manualForm, enrollmentPlan: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white cursor-pointer font-medium"
+                      >
+                        <option value="1 Year Enrollment">1 Year Enrollment</option>
+                        <option value="Lifetime Enrollment">Lifetime Enrollment</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
+                        Enrollment Amount (₹)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="E.g. 500"
+                        value={manualForm.registrationAmount}
+                        onChange={(e) => setManualForm({ ...manualForm, registrationAmount: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1.5">
+                        Mode of Payment
+                      </label>
+                      <select
+                        value={manualForm.paymentMode}
+                        onChange={(e) => setManualForm({ ...manualForm, paymentMode: e.target.value })}
+                        className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] outline-none focus:border-[#111215] focus:bg-white cursor-pointer font-medium"
+                      >
+                        <option value="Cash">Cash</option>
+                        <option value="UPI / GPay / PhonePe">UPI / GPay / PhonePe</option>
+                        <option value="Bank Transfer / NEFT">Bank Transfer / NEFT</option>
+                        <option value="Card">Card</option>
+                        <option value="Free / Waived">Free / Waived</option>
+                      </select>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div>

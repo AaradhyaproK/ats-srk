@@ -1259,6 +1259,7 @@ export const saveResumeDumpCandidate = async ({
   enrollmentNumber: providedEnrollmentNumber,
   signatureToken: providedSignatureToken,
   requireEnrollmentSignature = false,
+  candidateType = 'enrolled',
 }: {
   recruiterUID: string;
   teamId?: string;
@@ -1276,6 +1277,7 @@ export const saveResumeDumpCandidate = async ({
   enrollmentNumber?: string;
   signatureToken?: string;
   requireEnrollmentSignature?: boolean;
+  candidateType?: 'enrolled' | 'non_enrolled';
 }) => {
   if (!recruiterUID) throw new Error('Recruiter ownership is required to save a resume.');
 
@@ -1322,19 +1324,21 @@ export const saveResumeDumpCandidate = async ({
   const existingSnap = await getDoc(candidateRef).catch(() => null);
   const existingData = existingSnap?.exists() ? existingSnap.data() : {};
 
-  const resolvedEnrollmentNumber =
-    providedEnrollmentNumber ||
-    existingData?.enrollmentNumber ||
-    (await generateUniqueEnrollmentNumber());
+  const isNonEnrolled = candidateType === 'non_enrolled';
 
-  const resolvedSignatureToken =
-    providedSignatureToken ||
-    existingData?.signatureToken ||
-    generateSignatureToken();
+  const resolvedEnrollmentNumber = isNonEnrolled
+    ? ''
+    : (providedEnrollmentNumber || existingData?.enrollmentNumber || '').trim();
 
-  const alreadySigned = Boolean(existingData?.isEnrollmentSigned);
-  const resolvedIsSigned = alreadySigned ? true : !requireEnrollmentSignature;
-  const resolvedEnrollmentStatus: 'pending_signature' | 'active' = alreadySigned
+  const resolvedSignatureToken = isNonEnrolled
+    ? ''
+    : providedSignatureToken || existingData?.signatureToken || generateSignatureToken();
+
+  const alreadySigned = !isNonEnrolled && Boolean(existingData?.isEnrollmentSigned);
+  const resolvedIsSigned = isNonEnrolled ? false : alreadySigned ? true : !requireEnrollmentSignature;
+  const resolvedEnrollmentStatus: 'pending_signature' | 'active' | 'non_enrolled' = isNonEnrolled
+    ? 'non_enrolled'
+    : alreadySigned
     ? 'active'
     : requireEnrollmentSignature
     ? 'pending_signature'
@@ -1390,6 +1394,8 @@ export const saveResumeDumpCandidate = async ({
     source,
     sourceInterviewId,
     sourceJobTitle,
+    candidateType,
+    isEnrolled: !isNonEnrolled,
     enrollmentNumber: resolvedEnrollmentNumber,
     signatureToken: resolvedSignatureToken,
     enrollmentStatus: resolvedEnrollmentStatus,

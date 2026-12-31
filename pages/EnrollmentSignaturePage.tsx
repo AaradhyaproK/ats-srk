@@ -456,8 +456,12 @@ export const EnrollmentSignaturePage: React.FC = () => {
               </h1>
               <div className="mt-4 flex items-center justify-between gap-4">
                 <div className="text-left">
-                  <div className="text-2xl font-black tracking-wider text-[#111215]">SRK</div>
-                  <div className="text-xs font-semibold text-[#575A51]">Multiservices</div>
+                  <img
+                    src="/srk-logo.png"
+                    alt="SRK Multiservices"
+                    className="h-10 sm:h-11 w-auto object-contain"
+                  />
+                  <div className="text-xs font-semibold text-[#575A51] mt-0.5">Multiservices</div>
                 </div>
                 <div className="text-base sm:text-lg font-black text-[#111215]">Candidate Details</div>
                 <div>
@@ -703,6 +707,48 @@ export const EnrollmentSignaturePage: React.FC = () => {
                   onChange={(e) => setFormFields({ ...formFields, referenceGivenBy: e.target.value })}
                   className="w-full border-b border-[#73766C] bg-transparent py-1 text-xs font-semibold text-[#111215] focus:border-[#111215] outline-none"
                 />
+              </div>
+            </div>
+
+            {/* Terms and Conditions Section */}
+            <div className="rounded-2xl border-2 border-[#111215] bg-[#F8F9F5] p-4 sm:p-6 space-y-3">
+              <h2 className="text-base sm:text-lg font-black text-center text-[#111215]">
+                Terms and Conditions: (Read Carefully)
+              </h2>
+              <ol className="space-y-2 text-xs text-[#111215] leading-relaxed">
+                <li>
+                  <strong>1.</strong> Enrollment Validity period is{' '}
+                  <span className="inline-block border border-[#111215] bg-white px-2.5 py-0.5 font-bold rounded">
+                    {candidate.enrollmentPlan || '1 Year Enrollment'}
+                  </span>
+                </li>
+                <li>
+                  <strong>2.</strong> In Enrollment period will give Unlimited interview calls to the candidate, If candidate collect the call letter &amp; not attend given interview will charge Rs.200/- as penalty for 1 interview.
+                </li>
+                <li>
+                  <strong>3.</strong> SRK Placement will not be responsible for candidate failure in interview because candidate Selection depend on his/her own abilities as well as education, experience, personality, efforts, knowledge, etc.
+                </li>
+                <li>
+                  <strong>4.</strong> Job appointment would be as per company rules.
+                </li>
+                <li>
+                  <strong>5.</strong> After selection of candidate SRK charges 50% of monthly CTC so the candidate have to pay this amount after selection before joining.
+                </li>
+                <li>
+                  <strong>6.</strong> If Company / Employer pay Consultancy/Placement charges then Candidate must work at least 6 months after joining the company, and Candidate have to pay decided service charge to SRK Multiservices before joining <strong>if Applicable</strong>.
+                </li>
+                <li>
+                  <strong>7.</strong> After joining the Company if the Company Terminate the candidate after joining because of his/her inappropriate behaviour/Insubordination/Lack of technical knowledge/experience, And if the company pay salary to candidate then he/she have to pay decided consultancy or placement charges to the SRK Multiservices.
+                </li>
+                <li>
+                  <strong>8.</strong> If Candidate left the job after Joining / refused to join after accept the offer then, candidate have to pay decided amount to SRK Multiservices.
+                </li>
+                <li>
+                  <strong>9.</strong> Enrollment, Consultancy &amp; Service charges are not refundable in any case.
+                </li>
+              </ol>
+              <div className="pt-2 border-t border-[#E4E7DC] text-[11px] text-[#575A51] leading-relaxed">
+                If there is any false payment commitment from my side, I am agree to deduct Consultancy charges and paid to SRK Multiservices from my current/ pending salary receivable from M/s _____________ which will be appointed by SRK Multiservices. Your single signature below applies to both pages of the Consent Form.
               </div>
             </div>
 

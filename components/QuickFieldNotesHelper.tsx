@@ -34,7 +34,7 @@ export const CANDIDATE_QUICK_FIELDS: QuickFieldDef[] = [
   { key: 'reference2Name', label: 'Reference 2 Name', aliases: ['ref2', 'reference 2'], placeholder: 'Reference 2 full name' },
   { key: 'reference2Mobile', label: 'Reference 2 Mobile No.', aliases: ['ref2 mobile', 'reference 2 mobile'], placeholder: 'Reference 2 phone', inputType: 'tel' },
   { key: 'referenceGivenBy', label: 'Reference Given By', aliases: ['reference given', 'referred by', 'given by', 'source', 'ref by'], placeholder: 'Who referred the candidate' },
-  { key: 'registrationAmount', label: 'Registration Amount', aliases: ['registration amount', 'reg amount', 'amount', 'fee', 'fees', 'paid', 'registration'], placeholder: 'E.g. 500' },
+  { key: 'registrationAmount', label: 'Enrollment Amount', aliases: ['enrollment amount', 'registration amount', 'reg amount', 'amount', 'fee', 'fees', 'paid', 'registration'], placeholder: 'E.g. 500' },
   { key: 'paymentMode', label: 'Mode of Payment', aliases: ['payment mode', 'mode of payment', 'payment', 'mode', 'upi', 'cash', 'gpay', 'phonepe'], placeholder: 'Cash / UPI / Card / Bank Transfer' },
   { key: 'department', label: 'Department', aliases: ['department', 'dept'], placeholder: 'Department' },
   { key: 'sector', label: 'Sector / Industry', aliases: ['sector', 'industry', 'domain'], placeholder: 'Sector' },

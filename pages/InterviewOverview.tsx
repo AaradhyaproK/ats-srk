@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { db } from '../services/firebase';
 import { subscribeToJobOrInterview } from '../services/jobResolutionService';
 import { useAuth } from '../context/AuthContext';
+import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
 import { useMessageBox } from '../components/MessageBox';
 import { InterviewOverviewSkeleton } from '../components/ui/interview-loading-skeleton';
 import { Interview } from '../types';
@@ -239,6 +240,7 @@ const InterviewOverview: React.FC = () => {
 
   const canDelete = useMemo(() => {
     if (!user || !interview) return false;
+    if (!isPrimaryRecruiter(userProfile)) return false;
     const role = (userProfile?.role || '').toLowerCase();
     if (role === 'guest') return false;
     return true;

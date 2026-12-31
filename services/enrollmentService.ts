@@ -1,5 +1,6 @@
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { jsPDF } from 'jspdf';
+import { SRK_LOGO_PNG_DATA_URL, SRK_LOGO_ASPECT_RATIO } from './srkLogoData';
 import { db } from './firebase';
 
 const ENROLLMENT_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -168,12 +169,22 @@ export const generateCompressedEnrollmentPdf = (
   doc.text('SRK Training Centre & Job Placement', pageWidth / 2, y, { align: 'center' });
   y += 6;
 
-  // Sub-header row: SRK Multiservices | Candidate Details | PHOTO box
-  doc.setFontSize(14);
-  doc.text('SRK', margin + 2, y + 7);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text('Multiservices', margin + 2, y + 12);
+  // Sub-header row: SRK Crown Logo + Multiservices | Candidate Details | PHOTO box
+  try {
+    const logoH = 11.5;
+    const logoW = logoH * SRK_LOGO_ASPECT_RATIO;
+    doc.addImage(SRK_LOGO_PNG_DATA_URL, 'PNG', margin + 2, y + 1, logoW, logoH, undefined, 'FAST');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(87, 90, 81);
+    doc.text('Multiservices', margin + 2, y + 15.5);
+  } catch {
+    doc.setFontSize(14);
+    doc.text('SRK', margin + 2, y + 7);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text('Multiservices', margin + 2, y + 12);
+  }
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13.5);
@@ -363,6 +374,96 @@ export const generateCompressedEnrollmentPdf = (
   doc.setFontSize(9);
   doc.text('Candidate Signature', sigX + 32, y + 18, { align: 'center' });
 
+  // =========================================================================
+  // PAGE 2: Terms and Conditions: (Read Carefully) — Reuses same signature
+  // =========================================================================
+  doc.addPage();
+  const tMargin = 15;
+  const tBoxW = pageWidth - tMargin * 2;
+  doc.setDrawColor(35, 35, 35);
+  doc.setLineWidth(0.5);
+  doc.roundedRect(tMargin - 2, 12, tBoxW + 4, 272, 4, 4, 'S');
+
+  let ty = 25;
+  doc.setTextColor(17, 18, 21);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.text('Terms and Conditions: (Read Carefully)', pageWidth / 2, ty, { align: 'center' });
+  ty += 12;
+
+  const validityPlan = String(
+    candidate.enrollmentPlan || candidate.profile?.enrollmentPlan || '1 Year Enrollment'
+  ).trim();
+
+  // Clause 1 with Validity Period Box
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.text('1.  Enrollment Validity period is', tMargin + 2, ty);
+  const boxX = tMargin + 56;
+  const boxY = ty - 5.2;
+  doc.setDrawColor(50, 50, 50);
+  doc.setLineWidth(0.35);
+  doc.rect(boxX, boxY, 56, 7.2);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(validityPlan, boxX + 28, ty - 0.3, { align: 'center' });
+  ty += 10;
+
+  const clauses: string[] = [
+    '2.  In Enrollment period will give Unlimited interview calls to the candidate, If candidate collect the call letter & not attend given interview will charge Rs.200/- as penalty for 1 interview.',
+    '3.  SRK Placement will not be responsible for candidate failure in interview because candidate Selection depend on his/her own abilities as well as education, experience, personality, efforts, knowledge, etc.',
+    '4.  Job appointment would be as per company rules.',
+    '5.  After selection of candidate SRK charges 50% of monthly CTC so the candidate have to pay this amount after selection before joining.',
+    '6.  If Company / Employer pay Consultancy/Placement charges then Candidate must work at least 6 months after joining the company, and Candidate have to pay decided service charge to SRK Multiservices before joining if Applicable.',
+    '7.  After joining the Company if the Company Terminate the candidate after joining because of his/her inappropriate behaviour/Insubordination/Lack of technical knowledge/experience, And if the company pay salary to candidate then he/she have to pay decided consultancy or placement charges to the SRK Multiservices.',
+    '8.  If Candidate left the job after Joining / refused to join after accept the offer then, candidate have to pay decided amount to SRK Multiservices.',
+    '9.  Enrollment, Consultancy & Service charges are not refundable in any case.',
+  ];
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.8);
+  const textMaxW = tBoxW - 6;
+  clauses.forEach((clause) => {
+    const wrapped = doc.splitTextToSize(clause, textMaxW);
+    doc.text(wrapped, tMargin + 2, ty);
+    ty += wrapped.length * 5.2 + 4.2;
+  });
+
+  // Middle Signature ("Candidate signature")
+  ty += 8;
+  const midSigX = pageWidth - tMargin - 64;
+  try {
+    doc.addImage(signatureJpegDataUrl, 'JPEG', midSigX + 4, ty - 6, 54, 15, undefined, 'FAST');
+  } catch {}
+  doc.setDrawColor(40, 40, 40);
+  doc.line(midSigX, ty + 10, midSigX + 60, ty + 10);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text('Candidate signature', midSigX + 30, ty + 15.5, { align: 'center' });
+
+  ty += 26;
+  // Undertaking paragraph
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  const undertaking =
+    'If there is any false payment commitment from my side, I am agree to deduct Consultancy charges and paid to SRK Multiservices from my current/ pending salary receivable from\nM/s ...................................................................................................................................................\nwhich will be appointed by SRK Multiservices on dated ............................................................';
+  const underLines = doc.splitTextToSize(undertaking, textMaxW);
+  doc.text(underLines, tMargin + 2, ty);
+  ty += underLines.length * 5.5 + 14;
+
+  // Bottom row: Candidate Name & Candidate Signature (reuses same signature)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.text(`Candidate Name:-  ${String(candidate.name || '')}`, tMargin + 2, ty + 8);
+  doc.setDrawColor(100, 100, 100);
+  doc.line(tMargin + 32, ty + 9.5, tMargin + 92, ty + 9.5);
+
+  doc.text('Candidate Signature:', pageWidth - tMargin - 88, ty + 8);
+  try {
+    doc.addImage(signatureJpegDataUrl, 'JPEG', pageWidth - tMargin - 52, ty - 3, 48, 13, undefined, 'FAST');
+  } catch {}
+  doc.line(pageWidth - tMargin - 54, ty + 9.5, pageWidth - tMargin - 2, ty + 9.5);
+
   return doc.output('blob');
 };
 
@@ -400,11 +501,17 @@ export const generateRegistrationReceiptPdf = (candidate: Record<string, any>): 
   doc.setFontSize(8.5);
   doc.text('RECEIPT', pageWidth / 2, margin + 6.4, { align: 'center' });
 
-  // Brand Mark ("SRK") on Left
-  doc.setTextColor(17, 18, 21);
-  doc.setFont('times', 'bold');
-  doc.setFontSize(25);
-  doc.text('SRK', margin + 17, margin + 20, { align: 'center' });
+  // Brand Mark ("SRK" Crown Logo) on Left
+  try {
+    const receiptLogoW = 27;
+    const receiptLogoH = receiptLogoW / SRK_LOGO_ASPECT_RATIO;
+    doc.addImage(SRK_LOGO_PNG_DATA_URL, 'PNG', margin + 4, margin + 10.5, receiptLogoW, receiptLogoH, undefined, 'FAST');
+  } catch {
+    doc.setTextColor(17, 18, 21);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(25);
+    doc.text('SRK', margin + 17, margin + 20, { align: 'center' });
+  }
 
   // Company Title & Address Block (properly centered to the right of SRK mark)
   const headerCenterX = margin + 32 + (boxWidth - 34) / 2;
@@ -564,12 +671,16 @@ export const generateRegistrationReceiptPdf = (candidate: Record<string, any>): 
     }
   });
 
-  // Row 6: Payment Type
+  // Row 6: Payment Type & Enrollment Plan
   y += 8.5;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
   doc.setTextColor(17, 18, 21);
-  doc.text('Payment Type :- Enrollment Fees / Consultancy Charges', margin + 6, y);
+  const enrollPlan = String(candidate.enrollmentPlan || candidate.profile?.enrollmentPlan || '').trim();
+  const paymentTypeText = enrollPlan
+    ? `Payment Type :- Enrollment Fees   |   Plan: ${enrollPlan}`
+    : 'Payment Type :- Enrollment Fees';
+  doc.text(paymentTypeText, margin + 6, y);
 
   // Bottom Left: Amount Pill Box
   y += 5;
@@ -605,34 +716,55 @@ export const generateRegistrationReceiptPdf = (candidate: Record<string, any>): 
   doc.setTextColor(17, 18, 21);
   doc.text('Note : our any charges is not refundable.', margin + 6, pillY + pillH + 7.5);
 
-  // Bottom Right Signatory / Verified E-Receipt Block
+  // Bottom Right Signatory / SRK Verified E-Receipt Block
   const sigCenterX = pageWidth - margin - 38;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(17, 18, 21);
-  doc.text('SRK Placement & Multiservices', sigCenterX, pillY + 2, { align: 'center' });
+  doc.text('SRK Placement & Multiservices', sigCenterX, pillY - 1, { align: 'center' });
 
-  // Verified E-Receipt Stamp
-  const stampW = 36;
-  const stampH = 5.5;
-  doc.setDrawColor(5, 150, 105);
-  doc.setFillColor(236, 253, 245);
-  doc.setLineWidth(0.35);
-  doc.roundedRect(sigCenterX - stampW / 2, pillY + 4, stampW, stampH, 1.2, 1.2, 'FD');
-  doc.setTextColor(5, 150, 105);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
-  doc.text('VERIFIED E-RECEIPT', sigCenterX, pillY + 7.7, { align: 'center' });
+  const recruiterSigUrl = String(candidate.recruiterSignature || '').trim();
+  if (recruiterSigUrl.startsWith('data:image/')) {
+    try {
+      const imgType = recruiterSigUrl.includes('image/jpeg') || recruiterSigUrl.includes('image/jpg') ? 'JPEG' : 'PNG';
+      const sigBoxW = 32;
+      const sigBoxH = 10.5;
+      doc.addImage(recruiterSigUrl, imgType, sigCenterX - sigBoxW / 2, pillY + 1.5, sigBoxW, sigBoxH, undefined, 'FAST');
+    } catch {
+      doc.setTextColor(87, 90, 81);
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(6.8);
+      doc.text('Computer generated e-receipt', sigCenterX, pillY + 8, { align: 'center' });
+    }
+  } else {
+    doc.setTextColor(87, 90, 81);
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(6.8);
+    doc.text('Computer generated e-receipt • Signature not required', sigCenterX, pillY + 8, { align: 'center' });
+  }
 
-  doc.setTextColor(87, 90, 81);
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(6.8);
-  doc.text('Computer generated e-receipt • Signature not required', sigCenterX, pillY + 13.5, { align: 'center' });
+  // Signature line & Authorised signatory label
+  doc.setDrawColor(60, 62, 66);
+  doc.setLineWidth(0.3);
+  doc.line(sigCenterX - 20, pillY + 13.5, sigCenterX + 20, pillY + 13.5);
 
   doc.setTextColor(17, 18, 21);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
-  doc.text('Authorised signatory', sigCenterX, pillY + pillH + 7.5, { align: 'center' });
+  doc.setFontSize(8.2);
+  doc.text('Authorised signatory', sigCenterX, pillY + 17.5, { align: 'center' });
+
+  // SRK Verified Badge
+  const stampW = 34;
+  const stampH = 5.4;
+  const stampY = pillY + 19.5;
+  doc.setDrawColor(5, 150, 105);
+  doc.setFillColor(236, 253, 245);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(sigCenterX - stampW / 2, stampY, stampW, stampH, 1.4, 1.4, 'FD');
+  doc.setTextColor(5, 150, 105);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.2);
+  doc.text('SRK VERIFIED', sigCenterX, stampY + 3.7, { align: 'center' });
 
   return doc.output('blob');
 };

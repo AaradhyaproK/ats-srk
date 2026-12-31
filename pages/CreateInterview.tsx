@@ -36,7 +36,14 @@ import {
 } from 'lucide-react';
 import { DEFAULT_SCREENING_QUESTIONS, generateScreeningQuestionsFromJd, saveVoiceInterview } from '../services/voiceInterviewService';
 import { LocationCityInput } from '../components/LocationCityInput';
-import { EDUCATION_QUALIFICATIONS, EDUCATION_SPECIALIZATIONS, EducationQualification } from '../data/allEducationDegrees';
+import {
+  EDUCATION_QUALIFICATIONS,
+  EDUCATION_SPECIALIZATIONS,
+  EducationQualification,
+  getAllEducationQualifications,
+  getEducationSpecializationsFor,
+  addCustomEducationSpecialization,
+} from '../data/allEducationDegrees';
 import { resolveStrictListedCity } from '../data/maharashtraCities';
 import { detectSectorsFromText, detectDepartmentsFromText } from '../data/jobDomains';
 import { useCompanyRateLimits } from '../hooks/useRecruiterRateLimits';
@@ -334,6 +341,7 @@ const CreateInterview: React.FC = () => {
     skills: '',
     education: '',
     location: '',
+    locationArea: '',
     city: '',
     companyDetails: '',
     jobLink: '',
@@ -406,6 +414,7 @@ const CreateInterview: React.FC = () => {
         email: typeof data.email === 'string' ? data.email : '',
         phone: typeof data.phone === 'string' ? data.phone : '',
         location: typeof data.location === 'string' ? data.location : '',
+        locationArea: typeof data.locationArea === 'string' ? data.locationArea : '',
         currentTitle: typeof data.currentTitle === 'string' ? data.currentTitle : '',
         summary: typeof data.summary === 'string' ? data.summary : '',
         totalExperienceYears: typeof data.totalExperienceYears === 'number' ? data.totalExperienceYears : 0,
@@ -1045,6 +1054,7 @@ const CreateInterview: React.FC = () => {
         jobDescription: formData.description,
         companyName: formData.companyName || '',
         location: formData.location || formData.city || '',
+        locationArea: formData.locationArea || '',
         recruiterUID: user.uid,
         teamId,
         questions: cleanVoiceQuestions.map((question, i) => ({ id: `q_${i}`, question, category: 'skills' })),
@@ -1623,6 +1633,22 @@ const CreateInterview: React.FC = () => {
                   />
                 </div>
 
+                {/* Exact Location / Area */}
+                <div>
+                  <label className={labelClass}>
+                    <MapPin size={13} className="text-[#8FB305]" />
+                    <span>Exact Location / Area</span>
+                  </label>
+                  <input
+                    name="locationArea"
+                    type="text"
+                    className={inputClass}
+                    value={formData.locationArea}
+                    onChange={handleFormChange}
+                    placeholder="e.g. MIDC Ambad, Satpur, Hinjewadi Phase 2"
+                  />
+                </div>
+
                 {/* Salary / Compensation */}
                 <div>
                   <label className={labelClass}>
@@ -1703,7 +1729,7 @@ const CreateInterview: React.FC = () => {
                         onChange={(e) => setSelectedQualForEdu(e.target.value)}
                       >
                         <option value="">-- Select Qualification Category --</option>
-                        {EDUCATION_QUALIFICATIONS.map((qual) => (
+                        {getAllEducationQualifications().map((qual) => (
                           <option key={qual} value={qual}>{qual}</option>
                         ))}
                       </select>
@@ -1718,6 +1744,15 @@ const CreateInterview: React.FC = () => {
                         value=""
                         disabled={!selectedQualForEdu}
                         onChange={(e) => {
+                          if (e.target.value === '__add_custom_spec__') {
+                            const customName = window.prompt(`Add new specialization under ${selectedQualForEdu}:`);
+                            if (customName && customName.trim()) {
+                              const saved = addCustomEducationSpecialization(selectedQualForEdu, customName.trim());
+                              if (saved) toggleEducation(saved);
+                            }
+                            e.target.value = '';
+                            return;
+                          }
                           if (e.target.value) {
                             toggleEducation(e.target.value);
                             e.target.value = "";
@@ -1730,12 +1765,12 @@ const CreateInterview: React.FC = () => {
                         {selectedQualForEdu && (
                           <option value={`Any ${selectedQualForEdu}`}>Any {selectedQualForEdu} (All)</option>
                         )}
-                        {(selectedQualForEdu && EDUCATION_SPECIALIZATIONS[selectedQualForEdu as EducationQualification]
-                          ? EDUCATION_SPECIALIZATIONS[selectedQualForEdu as EducationQualification]
-                          : []
-                        ).map((spec) => (
+                        {getEducationSpecializationsFor(selectedQualForEdu).map((spec) => (
                           <option key={spec} value={spec}>{spec}</option>
                         ))}
+                        {selectedQualForEdu && (
+                          <option value="__add_custom_spec__">+ Add New Specialization...</option>
+                        )}
                       </select>
                     </div>
                   </div>

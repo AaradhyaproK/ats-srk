@@ -2501,6 +2501,19 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
         return;
       }
 
+      // Block login for Non-Enrolled (General Pool) candidates
+      if (
+        matchedDoc.candidateType === 'non_enrolled' ||
+        matchedDoc.isEnrolled === false ||
+        matchedDoc.enrollmentStatus === 'non_enrolled'
+      ) {
+        setAuthError(
+          'This profile is registered in the General Pool (Non-Enrolled) and does not have Candidate Portal login access. Please contact your recruiter to enroll.'
+        );
+        setAuthLoading(false);
+        return;
+      }
+
       // Enforce Enrollment Consent Signature before allowing login
       if (matchedDoc.enrollmentStatus === 'pending_signature' || matchedDoc.isEnrollmentSigned === false) {
         setAuthError(
@@ -7091,9 +7104,16 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                             </div>
 
                             {isRejected ? (
-                              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
-                                <XCircle size={14} className="shrink-0" />
-                                <span>This application was not selected to proceed further. Your profile remains active for other matching opportunities!</span>
+                              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-700 dark:text-rose-300 text-xs space-y-1.5">
+                                <div className="flex items-center gap-2 font-semibold">
+                                  <XCircle size={14} className="shrink-0" />
+                                  <span>This application was not shortlisted to proceed further. Your profile remains active for other matching opportunities!</span>
+                                </div>
+                                {(appInfo.rejectionReason || appInfo.recruiterNotes) && (
+                                  <div className="pl-5 text-[11px] text-rose-800 dark:text-rose-200">
+                                    <span className="font-bold">Reason:</span> {appInfo.rejectionReason || appInfo.recruiterNotes}
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <div className="relative">
