@@ -2314,13 +2314,13 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
   }
 
   return (
-    <div className="w-full min-h-[calc(100vh-3.5rem)] bg-[#F8F9F5] text-[#111215]">
+    <div className="w-full min-h-screen bg-[#F8F9F5] text-[#111215] font-sans">
 
-      <section className="border-b border-[#E4E7DC] bg-[#F8F9F5]">
-        <div className="flex flex-col gap-4 px-4 py-5 sm:px-6 lg:px-8 xl:flex-row xl:items-start xl:justify-between">
-          <div className="min-w-0">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-[11px] font-semibold tracking-wider uppercase text-[#575A51] shadow-xs">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#8FB305] animate-pulse" />
+      <section className="bg-[#F8F9F5]">
+        <div className="flex flex-col gap-4 px-4 pt-6 pb-3 sm:px-6 lg:px-8 xl:flex-row xl:items-end xl:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#575A51]">
+              <span className="h-2 w-2 rounded-full bg-[#D4F82C]" />
               <span>02 • Recruiter Library</span>
             </div>
             <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">All Candidates</h1>
@@ -2329,66 +2329,17 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
             </p>
           </div>
 
-          <div className="ml-auto flex shrink-0 items-center gap-2 flex-wrap">
-            <div className="relative w-full sm:w-[220px] lg:w-[260px]">
+          <div className="flex shrink-0 items-center gap-2 flex-wrap">
+            <div className="relative w-full sm:w-[240px] lg:w-[280px]">
               <Search className="absolute left-3.5 top-1/2 size-3.5 -translate-y-1/2 text-[#73766C]" strokeWidth={1.8} />
               <input
                 type="text"
-                placeholder="Search..."
+                placeholder="Search candidates..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="h-9 w-full rounded-full border border-[#E4E7DC] bg-white pl-9 pr-3 text-xs text-[#111215] outline-none placeholder:text-[#73766C] focus:border-[#111215] shadow-xs"
               />
             </div>
-            <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white p-0.5 shadow-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(`${window.location.origin}/upload-resume`);
-                  setCopiedUploadPortalLink(true);
-                  setTimeout(() => setCopiedUploadPortalLink(false), 2500);
-                }}
-                className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5]"
-                title="Copy public candidate upload link to clipboard"
-              >
-                {copiedUploadPortalLink ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} className="text-[#575A51]" strokeWidth={1.8} />}
-                <span>{copiedUploadPortalLink ? 'Link Copied!' : 'Copy Upload Link'}</span>
-              </button>
-
-              <div className="h-4 w-[1px] bg-[#E4E7DC]" />
-
-              <a
-                href={`${window.location.origin}/upload-resume`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5]"
-                title="Open public candidate upload page in a new tab"
-              >
-                <ExternalLink size={14} className="text-[#575A51]" strokeWidth={1.8} />
-                <span>Open Link</span>
-              </a>
-            </div>
-            <button
-              type="button"
-              onClick={() => fetchCandidatesFromFirestore(true)}
-              disabled={loading}
-              className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5] shadow-xs disabled:opacity-50"
-              title="Refresh candidates from database"
-            >
-              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-              <span>Refresh</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const isAdminRoute = location.pathname.startsWith('/admin') || user?.role === 'admin';
-                navigate(isAdminRoute ? '/admin/add-candidate' : '/recruiter/add-candidate');
-              }}
-              className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#111215] px-4 font-semibold text-white transition-colors hover:bg-[#202227] shadow-xs text-xs"
-            >
-              <UploadCloud size={14} className="text-[#D4F82C]" strokeWidth={2} />
-              <span>Upload resumes</span>
-            </button>
           </div>
         </div>
       </section>

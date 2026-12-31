@@ -284,14 +284,14 @@ const CandidateDocuments: React.FC = () => {
   );
 
   return (
-    <div className="min-h-screen bg-[#F8F9F5] text-[#111215]">
+    <div className="min-h-screen bg-[#F8F9F5] text-[#111215] font-sans">
       {/* Top Header */}
-      <section className="border-b border-[#E4E7DC] bg-white px-4 py-6 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <section className="px-4 pt-6 pb-2 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F8F9F5] border border-[#E4E7DC] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#575A51]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#D4F82C]" />
-              <span>03 • Candidate Documents</span>
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#575A51]">
+              <span className="h-2 w-2 rounded-full bg-[#D4F82C]" />
+              <span>05 • Candidate Documents</span>
             </div>
             <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">
               Receipts &amp; Consent Forms

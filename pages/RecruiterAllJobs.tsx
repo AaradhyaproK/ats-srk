@@ -2544,33 +2544,22 @@ const RecruiterAllJobs: React.FC = () => {
   return (
     <div className="flex min-h-screen flex-col bg-[#F8F9F5] text-[#111215] font-sans">
       {/* Top Header Section */}
-      <section className="shrink-0 border-b border-[#E4E7DC] bg-white">
-        <div className="flex flex-col gap-4 px-4 py-5 sm:px-6 lg:px-8 xl:flex-row xl:items-start xl:justify-between">
+      <section className="shrink-0 bg-[#F8F9F5]">
+        <div className="flex flex-col gap-4 px-4 pt-6 pb-2 sm:px-6 lg:px-8 xl:flex-row xl:items-end xl:justify-between">
           <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#D4F82C]/30 text-[#4D6500] text-[11px] font-bold tracking-wider uppercase">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#8FB305] animate-pulse" />
-                03 • Job Management
-              </span>
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#575A51]">
+              <span className="h-2 w-2 rounded-full bg-[#D4F82C]" />
+              <span>03 • Job Management</span>
             </div>
-            <div className="flex items-center gap-3">
-              <Link
-                to="/recruiter/jobs"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5] shadow-xs"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-[#575A51]" />
-                <span>Dashboard</span>
-              </Link>
-              <h1 className="text-xl sm:text-2xl font-black text-[#111215] tracking-tight">All Job Postings</h1>
-            </div>
-            <p className="mt-1 text-xs text-[#575A51]">
+            <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">All Job Postings</h1>
+            <p className="mt-1 text-xs sm:text-sm text-[#575A51]">
               Manage and view all job openings, invite candidates, view detailed descriptions, and edit roles.
             </p>
           </div>
           <div className="flex items-center gap-2">
             <Link
               to="/recruiter/interview/create"
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[#111215] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#202227] shadow-xs"
+              className="inline-flex h-9 items-center justify-center gap-2 rounded-full bg-[#111215] px-4 text-xs font-bold text-white transition-colors hover:bg-[#202227] shadow-xs"
             >
               <Plus className="w-3.5 h-3.5 text-[#D4F82C]" />
               <span>Create Job</span>
@@ -2580,26 +2569,26 @@ const RecruiterAllJobs: React.FC = () => {
       </section>
 
       {/* 5 High-Contrast Bento Stat Cards */}
-      <section className="grid shrink-0 grid-cols-2 gap-3.5 sm:gap-4 px-4 pt-5 sm:px-6 lg:px-8 sm:grid-cols-3 lg:grid-cols-5">
-        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs">
+      <section className="grid shrink-0 grid-cols-2 gap-3.5 sm:gap-4 px-4 pt-4 sm:px-6 lg:px-8 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 shadow-xs">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Total Jobs</p>
-          <p className="mt-2 text-2xl sm:text-3xl font-black tracking-tight tabular-nums text-[#111215]">{jobs.length}</p>
+          <p className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-[#111215]">{jobs.length}</p>
         </div>
-        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs">
+        <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 shadow-xs">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Active Jobs</p>
-          <p className="mt-2 text-2xl sm:text-3xl font-black tracking-tight tabular-nums text-emerald-600">
+          <p className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-emerald-600">
             {jobs.filter(j => isJobStatusActive(j)).length}
           </p>
         </div>
-        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs">
+        <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 shadow-xs">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Applied Candidates</p>
-          <p className="mt-2 text-2xl sm:text-3xl font-black tracking-tight tabular-nums text-[#111215]">
+          <p className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-[#111215]">
             {totalAppliedCount}
           </p>
         </div>
-        <div className="rounded-2xl border border-[#E4E7DC] bg-white p-4 sm:p-5 shadow-xs">
+        <div className="rounded-3xl border border-[#E4E7DC] bg-white p-5 shadow-xs">
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#73766C]">Invited Candidates</p>
-          <p className="mt-2 text-2xl sm:text-3xl font-black tracking-tight tabular-nums text-[#111215]">
+          <p className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-[#111215]">
             {jobs.reduce((acc, j) => acc + (j.candidateEmails?.length || 0), 0)}
           </p>
         </div>

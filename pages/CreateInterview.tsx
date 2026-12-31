@@ -1235,16 +1235,14 @@ const CreateInterview: React.FC = () => {
     <div className="w-full min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] font-sans antialiased selection:bg-[#D4F82C] selection:text-[#111215]">
 
       {/* Header Banner */}
-      <header className="border-b border-[#E4E7DC] dark:border-white/10 bg-[#F8F9F5] dark:bg-[#0D0E11] px-4 py-6 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <header className="bg-[#F8F9F5] dark:bg-[#0D0E11] px-4 pt-6 pb-2 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row md:items-end md:justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[11px] font-bold text-[#111215] dark:text-[#F8F9F5] shadow-2xs mb-2">
-              <span className="size-2 rounded-full bg-[#8FB305] dark:bg-[#D4F82C] animate-pulse"></span>
-              <span className="font-mono uppercase text-[10px] text-[#73766C] dark:text-neutral-400">RECRUITER WORKSPACE</span>
-              <span className="text-[#E4E7DC] dark:text-white/20">|</span>
-              <span>Job Setup & Publishing</span>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[11px] font-bold uppercase tracking-wider text-[#575A51] dark:text-neutral-300">
+              <span className="h-2 w-2 rounded-full bg-[#D4F82C]" />
+              <span>Job Setup &amp; Publishing</span>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-[#111215] dark:text-[#F8F9F5] tracking-tight">
+            <h1 className="mt-2 text-2xl sm:text-3xl font-bold text-[#111215] dark:text-[#F8F9F5] tracking-tight">
               Create Job Opening
             </h1>
             <p className="text-xs sm:text-sm text-[#575A51] dark:text-neutral-400 mt-1 max-w-2xl leading-relaxed">

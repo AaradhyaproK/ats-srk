@@ -1059,26 +1059,15 @@ const RecruiterTests: React.FC = () => {
     <div className="w-full min-h-screen bg-[#F8F9F5] dark:bg-[#0D0E11] text-[#111215] dark:text-[#F8F9F5] font-sans antialiased selection:bg-[#D4F82C] selection:text-[#111215]">
       
       {/* Header */}
-      <header className="border-b border-[#E4E7DC] dark:border-white/10 bg-[#F8F9F5] dark:bg-[#0D0E11] px-4 py-5 sm:py-6 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <header className="bg-[#F8F9F5] dark:bg-[#0D0E11] px-4 pt-6 pb-2 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
           <div className="min-w-0">
-            <div className="flex items-center flex-wrap gap-2 sm:gap-3 mb-2">
-              <Link
-                to="/recruiter/jobs"
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[#575A51] dark:text-neutral-300 hover:text-[#111215] dark:hover:text-white hover:border-[#111215] dark:hover:border-white/30 transition-all shadow-2xs shrink-0"
-              >
-                <ArrowLeft size={13} />
-                <span>Dashboard</span>
-              </Link>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[11px] font-bold text-[#111215] dark:text-[#F8F9F5] shadow-2xs max-w-full">
-                <span className="size-2 rounded-full bg-[#8FB305] dark:bg-[#D4F82C] animate-pulse shrink-0"></span>
-                <span className="font-mono uppercase text-[10px] text-[#73766C] dark:text-neutral-400 shrink-0">ASSESSMENT STUDIO</span>
-                <span className="text-[#E4E7DC] dark:text-white/20">|</span>
-                <span className="truncate">Screening & Evaluation Hub</span>
-              </div>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white dark:bg-white/5 border border-[#E4E7DC] dark:border-white/10 text-[11px] font-bold uppercase tracking-wider text-[#575A51] dark:text-neutral-300">
+              <span className="h-2 w-2 rounded-full bg-[#D4F82C] shrink-0" />
+              <span>Assessment Studio</span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-black text-[#111215] dark:text-[#F8F9F5] tracking-tight">
+            <h1 className="mt-2 text-2xl sm:text-3xl font-bold text-[#111215] dark:text-[#F8F9F5] tracking-tight">
               Assessments
             </h1>
             <p className="text-xs sm:text-sm text-[#575A51] dark:text-neutral-400 mt-1 max-w-2xl leading-relaxed">

@@ -34,27 +34,24 @@ const SubRecruitersPage: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#FCFBF7] py-6 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-7xl mx-auto space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#575A51] mb-2">
-              <span className="h-2 w-2 rounded-full bg-[#8FB305]" />
-              <span>Main Recruiter Control</span>
-            </div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-[#111215] flex items-center gap-2.5">
-              <Users size={22} className="text-[#8FB305]" />
-              <span>Sub-Recruiters &amp; Access Logs</span>
-            </h1>
-            <p className="text-xs text-[#575A51] mt-1">
-              Create sub-recruiters, assign page &amp; feature permissions, upload their receipt signatures, and inspect activity logs on demand.
-            </p>
+    <div className="w-full min-h-screen bg-[#F8F9F5] text-[#111215] p-4 sm:p-6 lg:p-8 space-y-6 font-sans">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#E4E7DC] bg-white px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#575A51]">
+            <span className="h-2 w-2 rounded-full bg-[#D4F82C]" />
+            <span>06 • Main Recruiter Control</span>
           </div>
+          <h1 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-[#111215]">
+            Sub-Recruiters &amp; Access Logs
+          </h1>
+          <p className="mt-1 text-xs sm:text-sm text-[#575A51]">
+            Create sub-recruiters, assign page &amp; feature permissions, upload their receipt signatures, and inspect activity logs on demand.
+          </p>
         </div>
+      </div>
 
-        <div className="rounded-3xl border border-[#E4E7DC] bg-white overflow-hidden shadow-xs">
-          <RecruiterTeamPanel />
-        </div>
+      <div className="rounded-3xl border border-[#E4E7DC] bg-white overflow-hidden shadow-xs">
+        <RecruiterTeamPanel />
       </div>
     </div>
   );
