@@ -4,6 +4,42 @@ import { parseEnv } from 'util';
 import { defineConfig, loadEnv, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import JavaScriptObfuscator from 'javascript-obfuscator';
+
+function obfuscateAppBundlePlugin(): Plugin {
+  return {
+    name: 'obfuscate-app-bundle',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      for (const [fileName, chunk] of Object.entries(bundle)) {
+        if (
+          chunk.type === 'chunk' &&
+          fileName.endsWith('.js') &&
+          !fileName.includes('vendor-') &&
+          !fileName.includes('pdf.worker')
+        ) {
+          const result = JavaScriptObfuscator.obfuscate(chunk.code, {
+            compact: true,
+            controlFlowFlattening: true,
+            controlFlowFlatteningThreshold: 0.45,
+            deadCodeInjection: false,
+            identifierNamesGenerator: 'hexadecimal',
+            renameGlobals: false,
+            selfDefending: true,
+            splitStrings: true,
+            splitStringsChunkLength: 10,
+            stringArray: true,
+            stringArrayEncoding: ['base64'],
+            stringArrayThreshold: 0.75,
+            unicodeEscapeSequence: false,
+          });
+          chunk.code = result.getObfuscatedCode();
+        }
+      }
+    },
+  };
+}
 
 function readEnvFile(filePath: string): Record<string, string> {
   if (!fs.existsSync(filePath)) return {};
@@ -163,7 +199,8 @@ export default defineConfig(({ mode }) => {
           }
         }
       },
-      plugins: [tailwindcss(), react(), localServerlessPlugin(mode)],
+      plugins: [tailwindcss(), react(), localServerlessPlugin(mode), obfuscateAppBundlePlugin()],
+      esbuild: mode === 'production' ? { drop: ['console', 'debugger'], legalComments: 'none' } : undefined,
       optimizeDeps: {
         esbuildOptions: {
           target: 'esnext',
@@ -171,6 +208,7 @@ export default defineConfig(({ mode }) => {
       },
       build: {
         target: 'esnext',
+        sourcemap: false,
         rollupOptions: {
           output: {
             manualChunks(id) {
