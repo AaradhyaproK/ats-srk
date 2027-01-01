@@ -133,7 +133,7 @@ const AdminDashboard: React.FC = () => {
         topRespSnap,
       ] = await Promise.all([
         getAdminCounters(forceRefresh),
-        getDocs(query(collection(db, 'recruiterRequests'), where('status', '==', 'pending'), limit(50))).catch(() => null),
+        getDocs(query(collection(db, 'recruiterRequests'), limit(50))).catch(() => null),
         getDocs(query(collection(db, 'users'), limit(100))).catch(() => null),
         getDocs(query(collection(db, 'interviews'), orderBy('createdAt', 'desc'), limit(80))).catch(() => null),
         getDocs(query(collection(db, 'transactions'), orderBy('createdAt', 'desc'), limit(60))).catch(() => null),
@@ -146,7 +146,11 @@ const AdminDashboard: React.FC = () => {
         getDocs(query(collection(db, 'candidateResponses'), limit(100))).catch(() => null),
       ]);
 
-      const reqList = reqSnap ? reqSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
+      const reqList = reqSnap
+        ? reqSnap.docs
+            .map(d => ({ id: d.id, ...d.data() }))
+            .filter((r: any) => r.status !== 'approved' && r.status !== 'rejected')
+        : [];
       const usersList = usersSnap ? usersSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
       const jobsList = interviewsSnap ? interviewsSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
       const txList = txSnap ? txSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
@@ -196,28 +200,30 @@ const AdminDashboard: React.FC = () => {
         }
       }
 
-      try {
-        sessionStorage.setItem(
-          CACHE_KEY,
-          JSON.stringify({
-            ts: Date.now(),
-            data: {
-              counters,
-              requests: reqList,
-              users: usersList,
-              jobs: jobsList,
-              transactions: txList,
-              perInterviewPrice: priceVal,
-              contactSubmissions: contactList,
-              bugReports: bugsList,
-              allReviews: reviewsList,
-              candidateConsents: consentsList,
-              allAttempts: attemptsList,
-            },
-          })
-        );
-      } catch {
-        // ignore storage quota errors
+      if (auth.currentUser) {
+        try {
+          sessionStorage.setItem(
+            CACHE_KEY,
+            JSON.stringify({
+              ts: Date.now(),
+              data: {
+                counters,
+                requests: reqList,
+                users: usersList,
+                jobs: jobsList,
+                transactions: txList,
+                perInterviewPrice: priceVal,
+                contactSubmissions: contactList,
+                bugReports: bugsList,
+                allReviews: reviewsList,
+                candidateConsents: consentsList,
+                allAttempts: attemptsList,
+              },
+            })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
       }
     } catch (err) {
       console.warn('Error loading admin dashboard:', err);
@@ -938,7 +944,7 @@ const AdminDashboard: React.FC = () => {
               { id: 'postJob', label: 'Post Job', icon: PlusCircle },
               { id: 'hotLeads', label: 'Candidate Responses', icon: Flame },
               { id: 'pipeline', label: 'Pipeline Kanban', icon: Kanban },
-              { id: 'requests', label: 'Requests', icon: UserCheck, count: adminCounters?.pendingRequests ?? requests.length },
+              { id: 'requests', label: 'Requests', icon: UserCheck, count: requests.length },
               { id: 'users', label: 'Users', icon: Users, count: adminCounters?.totalUsers ?? users.length },
               { id: 'jobs', label: 'Interviews', icon: FileText, count: adminCounters?.totalJobs ?? jobs.length },
               { id: 'consents', label: 'Candidate Consent', icon: ShieldCheck, count: candidateConsents.length },
@@ -990,7 +996,7 @@ const AdminDashboard: React.FC = () => {
             { id: 'postJob', label: 'Post Job', icon: PlusCircle },
             { id: 'hotLeads', label: 'Candidate Responses', icon: Flame },
             { id: 'pipeline', label: 'Pipeline Kanban', icon: Kanban },
-            { id: 'requests', label: 'Requests', icon: UserCheck, count: adminCounters?.pendingRequests ?? requests.length },
+            { id: 'requests', label: 'Requests', icon: UserCheck, count: requests.length },
             { id: 'users', label: 'Users', icon: Users, count: adminCounters?.totalUsers ?? users.length },
             { id: 'jobs', label: 'Interviews', icon: FileText, count: adminCounters?.totalJobs ?? jobs.length },
             { id: 'consents', label: 'Candidate Consent', icon: ShieldCheck, count: candidateConsents.length },
@@ -1310,7 +1316,17 @@ const AdminDashboard: React.FC = () => {
 
           {activeTab === 'requests' && (
             <div ref={contentRef} className="space-y-4">
-              <h2 className="text-xl sm:text-2xl font-bold mb-4 sm:mb-6">Recruiter Requests</h2>
+              <div className="flex items-center justify-between gap-3 mb-4 sm:mb-6">
+                <h2 className="text-xl sm:text-2xl font-bold">Recruiter Requests</h2>
+                <button
+                  type="button"
+                  onClick={() => loadAdminDashboardData(true)}
+                  disabled={loading}
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-zinc-900 text-xs font-semibold hover:bg-gray-50 dark:hover:bg-white/5 transition-colors disabled:opacity-50"
+                >
+                  {loading ? 'Refreshing…' : 'Refresh'}
+                </button>
+              </div>
               <div className="grid gap-3 sm:gap-4">
                 {filteredData().length === 0 ? <p className="text-gray-500">No pending requests.</p> : filteredData().map((req) => (
                   <div key={req.id} className="animated-item flex flex-col sm:flex-row sm:items-center justify-between p-4 sm:p-5 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-white/5 shadow-sm hover:border-primary/30 transition-colors gap-4">
