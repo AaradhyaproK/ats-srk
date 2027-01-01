@@ -556,38 +556,6 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
           // ignore annotation errors
         }
 
-        // 4. Stamp Candidate Enrollment Number badge in top-right corner of masked resume
-        if (candidate?.enrollmentNumber) {
-          const badgeText = `ID: ${String(candidate.enrollmentNumber)}`;
-          const fontSize = Math.round(10 * scale);
-          ctx.font = `bold ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
-          const textMetrics = ctx.measureText(badgeText);
-          const padX = 8 * scale;
-          const badgeW = textMetrics.width + padX * 2;
-          const badgeH = 20 * scale;
-          const badgeX = canvas.width - badgeW - 14 * scale;
-          const badgeY = 12 * scale;
-          const r = 4 * scale;
-
-          ctx.fillStyle = '#111215';
-          ctx.beginPath();
-          ctx.moveTo(badgeX + r, badgeY);
-          ctx.lineTo(badgeX + badgeW - r, badgeY);
-          ctx.quadraticCurveTo(badgeX + badgeW, badgeY, badgeX + badgeW, badgeY + r);
-          ctx.lineTo(badgeX + badgeW, badgeY + badgeH - r);
-          ctx.quadraticCurveTo(badgeX + badgeW, badgeY + badgeH, badgeX + badgeW - r, badgeY + badgeH);
-          ctx.lineTo(badgeX + r, badgeY + badgeH);
-          ctx.quadraticCurveTo(badgeX, badgeY + badgeH, badgeX, badgeY + badgeH - r);
-          ctx.lineTo(badgeX, badgeY + r);
-          ctx.quadraticCurveTo(badgeX, badgeY, badgeX + r, badgeY);
-          ctx.closePath();
-          ctx.fill();
-
-          ctx.fillStyle = '#D4F82C';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(badgeText, badgeX + padX, badgeY + badgeH / 2);
-        }
-
         pagesList.push({
           dataUrl: canvas.toDataURL('image/jpeg', 0.96),
           ptWidth: ptViewport.width,
@@ -722,14 +690,9 @@ export const MorphResumeModal: React.FC<MorphResumeModalProps> = ({
 
     try {
       const pdf = await generateMorphedPdfDocument();
-      const enrollmentNo = candidate.enrollmentNumber
-        ? String(candidate.enrollmentNumber).replace(/[^a-zA-Z0-9_-]/g, '_')
-        : '';
-      const candidateTitle = enrollmentNo
-        ? enrollmentNo
-        : isClientPortal && maskedTitle
-          ? maskedTitle.replace(/[^a-zA-Z0-9_-]/g, '_')
-          : candidate.name ? candidate.name.replace(/[^a-zA-Z0-9_-]/g, '_') : 'Candidate';
+      const candidateTitle = isClientPortal && maskedTitle
+        ? maskedTitle.replace(/[^a-zA-Z0-9_-]/g, '_')
+        : candidate.name ? candidate.name.replace(/[^a-zA-Z0-9_-]/g, '_') : 'Candidate';
       const fileName = `${candidateTitle}_Masked_Resume.pdf`;
       pdf.save(fileName);
     } catch (error) {
