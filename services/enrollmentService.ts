@@ -263,13 +263,13 @@ export const generateCompressedEnrollmentPdf = (
   drawFieldLine('', addrLines[1] || '', margin + 2, fullW, 0);
   y += 9;
 
-  // 4. Reference 1
-  drawFieldLine('Reference Name :-', candidate.reference1Name || '', margin + 2, halfW + 10, 32);
+  // 4. Emergency Contact 1
+  drawFieldLine('Emergency Contact :-', candidate.reference1Name || '', margin + 2, halfW + 10, 36);
   drawFieldLine('Mobile No. :-', candidate.reference1Mobile || '', margin + 2 + halfW + 16, halfW - 10, 24);
   y += 9;
 
-  // 5. Reference 2
-  drawFieldLine('Reference Name :-', candidate.reference2Name || '', margin + 2, halfW + 10, 32);
+  // 5. Emergency Contact 2
+  drawFieldLine('Emergency Contact :-', candidate.reference2Name || '', margin + 2, halfW + 10, 36);
   drawFieldLine('Mobile No. :-', candidate.reference2Mobile || '', margin + 2 + halfW + 16, halfW - 10, 24);
   y += 9;
 

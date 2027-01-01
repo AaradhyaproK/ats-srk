@@ -16,6 +16,8 @@ export interface ParsedPastedCandidate {
   reference1Mobile?: string;
   reference2Name?: string;
   reference2Mobile?: string;
+  hrName?: string;
+  hrContactNo?: string;
   referenceGivenBy?: string;
   currentSalary?: string;
   currentSalaryAmount?: string;
@@ -34,6 +36,92 @@ export interface ParsedPastedCandidate {
   paymentMode?: string;
   summary?: string;
 }
+
+const MONTH_MAP: Record<string, string> = {
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12',
+};
+
+/** Normalize common date strings (DD/MM/YYYY, DD-MM-YYYY, DD Mon YYYY, YYYY-MM-DD) to YYYY-MM-DD for HTML date inputs. */
+export const normalizeDobToIso = (raw?: string): string => {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+
+  // YYYY-MM-DD or YYYY/MM/DD
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (m) {
+    const [, y, mo, d] = m;
+    const month = Number(mo);
+    const day = Number(d);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
+  m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (m) {
+    const [, dStr, moStr, yStr] = m;
+    const day = Number(dStr);
+    const month = Number(moStr);
+    let year = Number(yStr);
+    if (yStr.length === 2) year += year <= 30 ? 2000 : 1900;
+    if (year >= 1940 && year <= 2015 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // DD Mon YYYY or DDth Month, YYYY
+  m = s.match(/^(\d{1,2})(?:st|nd|rd|th)?[\s,.-]+([a-zA-Z]+)[\s,.-]+(\d{4})$/);
+  if (m) {
+    const day = Number(m[1]);
+    const month = MONTH_MAP[m[2].toLowerCase()];
+    const year = Number(m[3]);
+    if (month && year >= 1940 && year <= 2015 && day >= 1 && day <= 31) {
+      return `${year}-${month}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // Month DD, YYYY
+  m = s.match(/^([a-zA-Z]+)[\s,.-]+(\d{1,2})(?:st|nd|rd|th)?[\s,.-]+(\d{4})$/);
+  if (m) {
+    const month = MONTH_MAP[m[1].toLowerCase()];
+    const day = Number(m[2]);
+    const year = Number(m[3]);
+    if (month && year >= 1940 && year <= 2015 && day >= 1 && day <= 31) {
+      return `${year}-${month}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  return s;
+};
+
+export const normalizeGenderValue = (raw?: string): 'Male' | 'Female' | 'Other' | '' => {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'm' || /\bmale\b|\bman\b|\bboy\b/.test(s) && !/\bfemale\b/.test(s)) return 'Male';
+  if (s === 'f' || /\bfemale\b|\bwoman\b|\bgirl\b/.test(s)) return 'Female';
+  if (/\bother\b|\bnon[-\s]?binary\b/.test(s)) return 'Other';
+  return '';
+};
+
+export const normalizeMaritalStatusValue = (raw?: string): 'Married' | 'Unmarried' | '' => {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  if (/\bunmarried\b|\bsingle\b|\bbachelor\b|\bspinster\b|\bnot\s*married\b/.test(s)) return 'Unmarried';
+  if (/\bmarried\b/.test(s)) return 'Married';
+  return '';
+};
 
 const normalizeTenDigits = (raw?: string): string => {
   const digits = String(raw || '').replace(/\D/g, '');
@@ -91,14 +179,18 @@ export function parsePastedCandidateDetails(rawText: string): ParsedPastedCandid
       result.name = val;
     } else if (/whatsapp/i.test(key)) {
       result.whatsappNo = normalizeTenDigits(val);
-    } else if (/hr\s*(contact|mob|mobile|phone|no)|reference\s*1\s*(mob|mobile|phone|contact)/i.test(key)) {
+    } else if (/hr\s*(contact|mob|mobile|phone|no)/i.test(key)) {
+      result.hrContactNo = normalizeTenDigits(val);
+    } else if (/hr\s*name/i.test(key)) {
+      result.hrName = val;
+    } else if (/(emergency\s*contact\s*1?|reference\s*1)\s*(mob|mobile|phone|contact|no)/i.test(key)) {
       result.reference1Mobile = normalizeTenDigits(val);
-    } else if (/hr\s*name|reference\s*1\s*name/i.test(key)) {
+    } else if (/(emergency\s*contact\s*1?|reference\s*1)\s*name/i.test(key)) {
       result.reference1Name = val;
       if (!result.referenceGivenBy) result.referenceGivenBy = val;
-    } else if (/reference\s*2\s*(mob|mobile|phone|contact)/i.test(key)) {
+    } else if (/(emergency\s*contact\s*2|reference\s*2)\s*(mob|mobile|phone|contact|no)/i.test(key)) {
       result.reference2Mobile = normalizeTenDigits(val);
-    } else if (/reference\s*2\s*name/i.test(key)) {
+    } else if (/(emergency\s*contact\s*2|reference\s*2)\s*name/i.test(key)) {
       result.reference2Name = val;
     } else if (/referred\s*by|reference\s*given/i.test(key)) {
       result.referenceGivenBy = val;
@@ -148,12 +240,14 @@ export function parsePastedCandidateDetails(rawText: string): ParsedPastedCandid
       result.noticePeriod = val;
     } else if (/skills?/i.test(key)) {
       result.skills = result.skills ? `${result.skills}, ${val}` : val;
-    } else if (/dob|birth/i.test(key)) {
-      result.dob = val;
-    } else if (/gender/i.test(key)) {
-      result.gender = val;
+    } else if (/dob|d\.o\.b|date\s*of\s*birth|birth\s*date/i.test(key)) {
+      result.dob = normalizeDobToIso(val);
+    } else if (/gender|sex/i.test(key)) {
+      const normalizedGender = normalizeGenderValue(val);
+      if (normalizedGender) result.gender = normalizedGender;
     } else if (/marital/i.test(key)) {
-      result.maritalStatus = val;
+      const normalizedMarital = normalizeMaritalStatusValue(val);
+      if (normalizedMarital) result.maritalStatus = normalizedMarital;
     } else if (/enrollment\s*amount|registration\s*amount|amount|fees?/i.test(key)) {
       result.registrationAmount = val.replace(/[^\d.]/g, '') || val;
     } else if (/payment|mode/i.test(key)) {

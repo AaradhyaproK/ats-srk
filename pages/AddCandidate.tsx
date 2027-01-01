@@ -56,7 +56,94 @@ import {
 import { LocationCityInput } from '../components/LocationCityInput';
 import { EducationInput } from '../components/EducationInput';
 import { QuickFieldNotesHelper } from '../components/QuickFieldNotesHelper';
-import { parsePastedCandidateDetails } from '../utils/candidatePasteParser';
+import { parsePastedCandidateDetails, ParsedPastedCandidate, normalizeDobToIso, normalizeGenderValue, normalizeMaritalStatusValue } from '../utils/candidatePasteParser';
+
+const mergeParsedIntoManualForm = <T extends Record<string, any>>(prev: T, parsed: ParsedPastedCandidate): T => ({
+  ...prev,
+  ...(parsed.enrollmentNumber ? { enrollmentNumber: parsed.enrollmentNumber } : {}),
+  ...(parsed.name ? { name: parsed.name } : {}),
+  ...(parsed.email ? { email: parsed.email } : {}),
+  ...(parsed.phone ? { phone: parsed.phone } : {}),
+  ...(parsed.whatsappNo ? { whatsappNo: parsed.whatsappNo } : {}),
+  ...(parsed.location ? { location: parsed.location } : {}),
+  ...(parsed.state ? { state: parsed.state } : {}),
+  ...(parsed.residentialAddress ? { residentialAddress: parsed.residentialAddress } : {}),
+  ...(parsed.educationDegree ? { educationDegree: parsed.educationDegree } : {}),
+  ...(parsed.totalExperienceYears ? { totalExperienceYears: parsed.totalExperienceYears } : {}),
+  ...(parsed.experienceMonths ? { experienceMonths: parsed.experienceMonths } : {}),
+  ...(parsed.currentTitle ? { currentTitle: parsed.currentTitle } : {}),
+  ...(parsed.currentCompanyName ? { currentCompanyName: parsed.currentCompanyName } : {}),
+  ...(parsed.reference1Name ? { reference1Name: parsed.reference1Name } : {}),
+  ...(parsed.reference1Mobile ? { reference1Mobile: parsed.reference1Mobile } : {}),
+  ...(parsed.reference2Name ? { reference2Name: parsed.reference2Name } : {}),
+  ...(parsed.reference2Mobile ? { reference2Mobile: parsed.reference2Mobile } : {}),
+  ...(parsed.hrName ? { hrName: parsed.hrName } : {}),
+  ...(parsed.hrContactNo ? { hrContactNo: parsed.hrContactNo } : {}),
+  ...(parsed.referenceGivenBy ? { referenceGivenBy: parsed.referenceGivenBy } : {}),
+  ...(parsed.currentSalary ? { currentSalary: parsed.currentSalary } : {}),
+  ...(parsed.currentSalaryAmount ? { currentSalaryAmount: parsed.currentSalaryAmount } : {}),
+  ...(parsed.currentSalaryType ? { currentSalaryType: parsed.currentSalaryType } : {}),
+  ...(parsed.currentSalaryPeriod ? { currentSalaryPeriod: parsed.currentSalaryPeriod } : {}),
+  ...(parsed.expectedSalary ? { expectedSalary: parsed.expectedSalary } : {}),
+  ...(parsed.expectedSalaryAmount ? { expectedSalaryAmount: parsed.expectedSalaryAmount } : {}),
+  ...(parsed.expectedSalaryType ? { expectedSalaryType: parsed.expectedSalaryType } : {}),
+  ...(parsed.expectedSalaryPeriod ? { expectedSalaryPeriod: parsed.expectedSalaryPeriod } : {}),
+  ...(parsed.noticePeriod ? { noticePeriod: parsed.noticePeriod } : {}),
+  ...(parsed.skills ? { skills: parsed.skills } : {}),
+  ...(parsed.dob ? { dob: parsed.dob } : {}),
+  ...(parsed.gender ? { gender: parsed.gender } : {}),
+  ...(parsed.maritalStatus ? { maritalStatus: parsed.maritalStatus } : {}),
+  ...(parsed.registrationAmount ? { registrationAmount: parsed.registrationAmount } : {}),
+  ...(parsed.paymentMode ? { paymentMode: parsed.paymentMode } : {}),
+});
+
+const QUICK_REMARK_TAGS = [
+  'Urgent Hire',
+  'Pending Fees',
+  'Immediate Joiner',
+  'Documents Pending',
+  'Follow-up Required',
+  'Callback Requested',
+  'Salary Negotiable',
+  'Relocation Ready',
+  'Verified Profile',
+];
+
+const toggleQuickRemarkTag = (current: string, tag: string): string => {
+  const parts = current
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const exists = parts.some((p) => p.toLowerCase() === tag.toLowerCase());
+  if (exists) {
+    return parts.filter((p) => p.toLowerCase() !== tag.toLowerCase()).join(', ');
+  }
+  return parts.length > 0 ? `${current.trimEnd()}, ${tag}` : tag;
+};
+
+const QuickRemarkTagChips: React.FC<{ value: string; onToggle: (tag: string) => void }> = ({ value, onToggle }) => (
+  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+    <span className="text-[10px] font-bold uppercase tracking-wider text-[#73766C] mr-0.5">Quick add:</span>
+    {QUICK_REMARK_TAGS.map((tag) => {
+      const isActive = value.toLowerCase().includes(tag.toLowerCase());
+      return (
+        <button
+          key={tag}
+          type="button"
+          onClick={() => onToggle(tag)}
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border transition-colors cursor-pointer ${
+            isActive
+              ? 'bg-[#111215] text-[#D4F82C] border-[#111215]'
+              : 'bg-white text-[#111215] border-[#D5D9CC] hover:bg-[#D4F82C]/35'
+          }`}
+        >
+          <span>{isActive ? '✓' : '+'}</span>
+          <span>{tag}</span>
+        </button>
+      );
+    })}
+  </div>
+);
 
 type TabMode = 'upload' | 'manual' | 'bulk';
 
@@ -128,6 +215,7 @@ export const AddCandidate: React.FC = () => {
   const [uploadedResumeUrl, setUploadedResumeUrl] = useState<string>('');
   const [rawResumeText, setRawResumeText] = useState<string>('');
   const [additionalNotes, setAdditionalNotes] = useState<string>('');
+  const [uploadQuickFillText, setUploadQuickFillText] = useState<string>('');
   const [existingCandidateAlert, setExistingCandidateAlert] = useState<ExistingCandidateMatch | null>(null);
 
   // Manual Candidate Form State (SRK Training Centre & Job Placement Candidate Details)
@@ -142,6 +230,8 @@ export const AddCandidate: React.FC = () => {
     reference1Mobile: '',
     reference2Name: '',
     reference2Mobile: '',
+    hrName: '',
+    hrContactNo: '',
     dob: '',
     gender: 'Male',
     maritalStatus: 'Unmarried',
@@ -500,6 +590,8 @@ export const AddCandidate: React.FC = () => {
         reference1Mobile: manualForm.reference1Mobile.trim(),
         reference2Name: manualForm.reference2Name.trim(),
         reference2Mobile: manualForm.reference2Mobile.trim(),
+        hrName: manualForm.hrName.trim(),
+        hrContactNo: normalizeTenDigitMobile(manualForm.hrContactNo),
         dob: manualForm.dob.trim(),
         dateOfBirth: manualForm.dob.trim(),
         gender: manualForm.gender,
@@ -616,6 +708,8 @@ export const AddCandidate: React.FC = () => {
         reference1Mobile: '',
         reference2Name: '',
         reference2Mobile: '',
+        hrName: '',
+        hrContactNo: '',
         dob: '',
         gender: 'Male',
         maritalStatus: 'Unmarried',
@@ -747,20 +841,6 @@ export const AddCandidate: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(`${window.location.origin}/upload-resume`);
-                setCopiedUploadPortalLink(true);
-                setTimeout(() => setCopiedUploadPortalLink(false), 2500);
-              }}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3.5 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5] shadow-xs cursor-pointer"
-              title="Copy candidate public upload link"
-            >
-              {copiedUploadPortalLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-[#575A51]" />}
-              <span>{copiedUploadPortalLink ? 'Link Copied!' : 'Copy Portal Link'}</span>
-            </button>
-
             <Link
               to="/recruiter/resume-dump"
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-[#E4E7DC] bg-white px-3.5 text-xs font-semibold text-[#111215] transition-colors hover:bg-[#F8F9F5] shadow-xs"
@@ -1064,12 +1144,82 @@ export const AddCandidate: React.FC = () => {
                   )}
                 </div>
 
-                {/* Optional Recruiter Notes with Quick-Field Autocomplete */}
+                {/* Quick Fill / Smart Paste Box (auto-fills fields, does NOT save as Recruiter Remarks) */}
                 <div className="mt-4">
                   <QuickFieldNotesHelper
-                    label="Optional Recruiter Notes / Initial Comments"
-                    notesValue={additionalNotes}
-                    onNotesChange={setAdditionalNotes}
+                    label="Quick Fill / Paste Candidate Details"
+                    notesValue={uploadQuickFillText}
+                    onNotesChange={setUploadQuickFillText}
+                    onApplyParsed={(parsed) => {
+                      setParsedCandidate((prev) => {
+                        const base: ParsedResumeProfile = prev || {
+                          name: '',
+                          email: '',
+                          phone: '',
+                          location: '',
+                          currentTitle: '',
+                          summary: '',
+                          totalExperienceYears: 0,
+                          skills: [],
+                          experience: [],
+                          education: [],
+                          certifications: [],
+                          languages: [],
+                          keywords: [],
+                          linkedinUrl: '',
+                          portfolioUrl: '',
+                          parsingMethod: 'deterministic',
+                          parserVersion: 1,
+                        };
+                        const nextSkills = parsed.skills
+                          ? Array.from(new Set([...(base.skills || []), ...parsed.skills.split(',').map((s) => s.trim()).filter(Boolean)]))
+                          : base.skills;
+                        const yrs = parsed.totalExperienceYears ? parseFloat(parsed.totalExperienceYears) || 0 : base.totalExperienceYears;
+                        const mos = parsed.experienceMonths ? (parseFloat(parsed.experienceMonths) || 0) / 12 : 0;
+                        return {
+                          ...base,
+                          ...(parsed.name ? { name: parsed.name } : {}),
+                          ...(parsed.email ? { email: parsed.email } : {}),
+                          ...(parsed.phone ? { phone: parsed.phone } : {}),
+                          ...(parsed.whatsappNo ? { whatsappNo: parsed.whatsappNo } : {}),
+                          ...(parsed.location ? { location: parsed.location } : {}),
+                          ...(parsed.state ? { state: parsed.state } : {}),
+                          ...(parsed.residentialAddress ? { residentialAddress: parsed.residentialAddress } : {}),
+                          ...(parsed.currentTitle ? { currentTitle: parsed.currentTitle } : {}),
+                          ...(parsed.currentCompanyName ? { currentCompanyName: parsed.currentCompanyName } : {}),
+                          ...(parsed.totalExperienceYears ? { totalExperienceYears: Number((yrs + mos).toFixed(1)) } : {}),
+                          ...(parsed.educationDegree
+                            ? {
+                                highestEducation: parsed.educationDegree,
+                                education: [{ degree: parsed.educationDegree, institution: base.education?.[0]?.institution || '', year: base.education?.[0]?.year || '' }],
+                              }
+                            : {}),
+                          ...(parsed.reference1Name ? { reference1Name: parsed.reference1Name } : {}),
+                          ...(parsed.reference1Mobile ? { reference1Mobile: parsed.reference1Mobile } : {}),
+                          ...(parsed.reference2Name ? { reference2Name: parsed.reference2Name } : {}),
+                          ...(parsed.reference2Mobile ? { reference2Mobile: parsed.reference2Mobile } : {}),
+                          ...(parsed.hrName ? { hrName: parsed.hrName } : {}),
+                          ...(parsed.hrContactNo ? { hrContactNo: parsed.hrContactNo } : {}),
+                          ...(parsed.referenceGivenBy ? { referenceGivenBy: parsed.referenceGivenBy } : {}),
+                          ...(parsed.currentSalary ? { currentSalary: parsed.currentSalary } : {}),
+                          ...(parsed.currentSalaryAmount ? { currentSalaryAmount: parsed.currentSalaryAmount } : {}),
+                          ...(parsed.currentSalaryType ? { currentSalaryType: parsed.currentSalaryType } : {}),
+                          ...(parsed.currentSalaryPeriod ? { currentSalaryPeriod: parsed.currentSalaryPeriod } : {}),
+                          ...(parsed.expectedSalary ? { expectedSalary: parsed.expectedSalary } : {}),
+                          ...(parsed.expectedSalaryAmount ? { expectedSalaryAmount: parsed.expectedSalaryAmount } : {}),
+                          ...(parsed.expectedSalaryType ? { expectedSalaryType: parsed.expectedSalaryType } : {}),
+                          ...(parsed.expectedSalaryPeriod ? { expectedSalaryPeriod: parsed.expectedSalaryPeriod } : {}),
+                          ...(parsed.noticePeriod ? { noticePeriod: parsed.noticePeriod } : {}),
+                          ...(parsed.dob ? { dob: parsed.dob, dateOfBirth: parsed.dob } : {}),
+                          ...(parsed.gender ? { gender: parsed.gender } : {}),
+                          ...(parsed.maritalStatus ? { maritalStatus: parsed.maritalStatus } : {}),
+                          ...(parsed.registrationAmount ? { registrationAmount: parsed.registrationAmount } : {}),
+                          ...(parsed.paymentMode ? { paymentMode: parsed.paymentMode } : {}),
+                          ...(parsed.enrollmentNumber ? { enrollmentNumber: parsed.enrollmentNumber } : {}),
+                          skills: nextSkills,
+                        };
+                      });
+                    }}
                     onApplyField={(key, val) => {
                       setParsedCandidate((prev) => {
                         const base: ParsedResumeProfile = prev || {
@@ -1106,7 +1256,16 @@ export const AddCandidate: React.FC = () => {
                           };
                         }
                         if (key === 'dob') {
-                          return { ...base, dob: val, dateOfBirth: val };
+                          const isoDob = normalizeDobToIso(val);
+                          return { ...base, dob: isoDob, dateOfBirth: isoDob };
+                        }
+                        if (key === 'gender') {
+                          const g = normalizeGenderValue(val);
+                          return g ? { ...base, gender: g } : base;
+                        }
+                        if (key === 'maritalStatus') {
+                          const m = normalizeMaritalStatusValue(val);
+                          return m ? { ...base, maritalStatus: m } : base;
                         }
                         return { ...base, [key]: val };
                       });
@@ -1521,43 +1680,77 @@ export const AddCandidate: React.FC = () => {
                             </>
                           )}
                           <div>
-                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 1 Name</label>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Emergency Contact 1 Name</label>
                             <input
                               type="text"
-                              placeholder="Reference 1 name"
+                              placeholder="Emergency contact 1 name"
                               value={parsedCandidate.reference1Name || ''}
                               onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference1Name: e.target.value })}
                               className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
                             />
                           </div>
                           <div>
-                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 1 Mobile</label>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Emergency Contact 1 Mobile</label>
                             <input
                               type="tel"
-                              placeholder="Reference 1 phone"
+                              placeholder="Emergency contact 1 phone"
                               value={parsedCandidate.reference1Mobile || ''}
                               onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference1Mobile: e.target.value })}
                               className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
                             />
                           </div>
                           <div>
-                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 2 Name</label>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Emergency Contact 2 Name</label>
                             <input
                               type="text"
-                              placeholder="Reference 2 name"
+                              placeholder="Emergency contact 2 name"
                               value={parsedCandidate.reference2Name || ''}
                               onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference2Name: e.target.value })}
                               className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
                             />
                           </div>
                           <div>
-                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Reference 2 Mobile</label>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Emergency Contact 2 Mobile</label>
                             <input
                               type="tel"
-                              placeholder="Reference 2 phone"
+                              placeholder="Emergency contact 2 phone"
                               value={parsedCandidate.reference2Mobile || ''}
                               onChange={(e) => setParsedCandidate({ ...parsedCandidate, reference2Mobile: e.target.value })}
                               className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">HR Name</label>
+                            <input
+                              type="text"
+                              placeholder="HR name"
+                              value={parsedCandidate.hrName || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, hrName: e.target.value })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">HR Contact No.</label>
+                            <input
+                              type="tel"
+                              placeholder="HR contact number"
+                              value={parsedCandidate.hrContactNo || ''}
+                              onChange={(e) => setParsedCandidate({ ...parsedCandidate, hrContactNo: normalizeTenDigitMobile(e.target.value) })}
+                              className="h-8.5 w-full rounded-xl border border-[#E4E7DC] bg-white px-2.5 text-xs text-[#111215] outline-none focus:border-[#111215]"
+                            />
+                          </div>
+                          <div className="sm:col-span-2 lg:col-span-3">
+                            <label className="text-[10px] uppercase font-bold text-[#73766C] block mb-1">Recruiter Notes / Remarks</label>
+                            <textarea
+                              rows={2}
+                              placeholder="Add recruiter remarks or interview feedback (saved to candidate profile)..."
+                              value={additionalNotes}
+                              onChange={(e) => setAdditionalNotes(e.target.value)}
+                              className="w-full rounded-xl border border-[#E4E7DC] bg-white p-2.5 text-xs text-[#111215] placeholder-[#73766C] outline-none focus:border-[#111215]"
+                            />
+                            <QuickRemarkTagChips
+                              value={additionalNotes}
+                              onToggle={(tag) => setAdditionalNotes((prev) => toggleQuickRemarkTag(prev, tag))}
                             />
                           </div>
                         </div>
@@ -1668,42 +1861,7 @@ export const AddCandidate: React.FC = () => {
                     type="button"
                     onClick={() => {
                       const parsed = parsePastedCandidateDetails(pasteBoxText);
-                      setManualForm((prev) => ({
-                        ...prev,
-                        ...(parsed.enrollmentNumber ? { enrollmentNumber: parsed.enrollmentNumber } : {}),
-                        ...(parsed.name ? { name: parsed.name } : {}),
-                        ...(parsed.email ? { email: parsed.email } : {}),
-                        ...(parsed.phone ? { phone: parsed.phone } : {}),
-                        ...(parsed.whatsappNo ? { whatsappNo: parsed.whatsappNo } : {}),
-                        ...(parsed.location ? { location: parsed.location } : {}),
-                        ...(parsed.state ? { state: parsed.state } : {}),
-                        ...(parsed.residentialAddress ? { residentialAddress: parsed.residentialAddress } : {}),
-                        ...(parsed.educationDegree ? { educationDegree: parsed.educationDegree } : {}),
-                        ...(parsed.totalExperienceYears ? { totalExperienceYears: parsed.totalExperienceYears } : {}),
-                        ...(parsed.experienceMonths ? { experienceMonths: parsed.experienceMonths } : {}),
-                        ...(parsed.currentTitle ? { currentTitle: parsed.currentTitle } : {}),
-                        ...(parsed.currentCompanyName ? { currentCompanyName: parsed.currentCompanyName } : {}),
-                        ...(parsed.reference1Name ? { reference1Name: parsed.reference1Name } : {}),
-                        ...(parsed.reference1Mobile ? { reference1Mobile: parsed.reference1Mobile } : {}),
-                        ...(parsed.reference2Name ? { reference2Name: parsed.reference2Name } : {}),
-                        ...(parsed.reference2Mobile ? { reference2Mobile: parsed.reference2Mobile } : {}),
-                        ...(parsed.referenceGivenBy ? { referenceGivenBy: parsed.referenceGivenBy } : {}),
-                        ...(parsed.currentSalary ? { currentSalary: parsed.currentSalary } : {}),
-                        ...(parsed.currentSalaryAmount ? { currentSalaryAmount: parsed.currentSalaryAmount } : {}),
-                        ...(parsed.currentSalaryType ? { currentSalaryType: parsed.currentSalaryType } : {}),
-                        ...(parsed.currentSalaryPeriod ? { currentSalaryPeriod: parsed.currentSalaryPeriod } : {}),
-                        ...(parsed.expectedSalary ? { expectedSalary: parsed.expectedSalary } : {}),
-                        ...(parsed.expectedSalaryAmount ? { expectedSalaryAmount: parsed.expectedSalaryAmount } : {}),
-                        ...(parsed.expectedSalaryType ? { expectedSalaryType: parsed.expectedSalaryType } : {}),
-                        ...(parsed.expectedSalaryPeriod ? { expectedSalaryPeriod: parsed.expectedSalaryPeriod } : {}),
-                        ...(parsed.noticePeriod ? { noticePeriod: parsed.noticePeriod } : {}),
-                        ...(parsed.skills ? { skills: parsed.skills } : {}),
-                        ...(parsed.dob ? { dob: parsed.dob } : {}),
-                        ...(parsed.gender ? { gender: parsed.gender } : {}),
-                        ...(parsed.maritalStatus ? { maritalStatus: parsed.maritalStatus } : {}),
-                        ...(parsed.registrationAmount ? { registrationAmount: parsed.registrationAmount } : {}),
-                        ...(parsed.paymentMode ? { paymentMode: parsed.paymentMode } : {}),
-                      }));
+                      setManualForm((prev) => mergeParsedIntoManualForm(prev, parsed));
                       messageBox.showSuccess('Candidate details auto-filled locally!');
                     }}
                     disabled={!pasteBoxText.trim()}
@@ -1722,42 +1880,7 @@ export const AddCandidate: React.FC = () => {
                   setPasteBoxText(nextText);
                   if (nextText.includes(':') && nextText.split('\n').length >= 3) {
                     const parsed = parsePastedCandidateDetails(nextText);
-                    setManualForm((prev) => ({
-                      ...prev,
-                      ...(parsed.enrollmentNumber ? { enrollmentNumber: parsed.enrollmentNumber } : {}),
-                      ...(parsed.name ? { name: parsed.name } : {}),
-                      ...(parsed.email ? { email: parsed.email } : {}),
-                      ...(parsed.phone ? { phone: parsed.phone } : {}),
-                      ...(parsed.whatsappNo ? { whatsappNo: parsed.whatsappNo } : {}),
-                      ...(parsed.location ? { location: parsed.location } : {}),
-                      ...(parsed.state ? { state: parsed.state } : {}),
-                      ...(parsed.residentialAddress ? { residentialAddress: parsed.residentialAddress } : {}),
-                      ...(parsed.educationDegree ? { educationDegree: parsed.educationDegree } : {}),
-                      ...(parsed.totalExperienceYears ? { totalExperienceYears: parsed.totalExperienceYears } : {}),
-                      ...(parsed.experienceMonths ? { experienceMonths: parsed.experienceMonths } : {}),
-                      ...(parsed.currentTitle ? { currentTitle: parsed.currentTitle } : {}),
-                      ...(parsed.currentCompanyName ? { currentCompanyName: parsed.currentCompanyName } : {}),
-                      ...(parsed.reference1Name ? { reference1Name: parsed.reference1Name } : {}),
-                      ...(parsed.reference1Mobile ? { reference1Mobile: parsed.reference1Mobile } : {}),
-                      ...(parsed.reference2Name ? { reference2Name: parsed.reference2Name } : {}),
-                      ...(parsed.reference2Mobile ? { reference2Mobile: parsed.reference2Mobile } : {}),
-                      ...(parsed.referenceGivenBy ? { referenceGivenBy: parsed.referenceGivenBy } : {}),
-                      ...(parsed.currentSalary ? { currentSalary: parsed.currentSalary } : {}),
-                      ...(parsed.currentSalaryAmount ? { currentSalaryAmount: parsed.currentSalaryAmount } : {}),
-                      ...(parsed.currentSalaryType ? { currentSalaryType: parsed.currentSalaryType } : {}),
-                      ...(parsed.currentSalaryPeriod ? { currentSalaryPeriod: parsed.currentSalaryPeriod } : {}),
-                      ...(parsed.expectedSalary ? { expectedSalary: parsed.expectedSalary } : {}),
-                      ...(parsed.expectedSalaryAmount ? { expectedSalaryAmount: parsed.expectedSalaryAmount } : {}),
-                      ...(parsed.expectedSalaryType ? { expectedSalaryType: parsed.expectedSalaryType } : {}),
-                      ...(parsed.expectedSalaryPeriod ? { expectedSalaryPeriod: parsed.expectedSalaryPeriod } : {}),
-                      ...(parsed.noticePeriod ? { noticePeriod: parsed.noticePeriod } : {}),
-                      ...(parsed.skills ? { skills: parsed.skills } : {}),
-                      ...(parsed.dob ? { dob: parsed.dob } : {}),
-                      ...(parsed.gender ? { gender: parsed.gender } : {}),
-                      ...(parsed.maritalStatus ? { maritalStatus: parsed.maritalStatus } : {}),
-                      ...(parsed.registrationAmount ? { registrationAmount: parsed.registrationAmount } : {}),
-                      ...(parsed.paymentMode ? { paymentMode: parsed.paymentMode } : {}),
-                    }));
+                    setManualForm((prev) => mergeParsedIntoManualForm(prev, parsed));
                   }
                 }}
                 placeholder={'Paste candidate details here (e.g. Candidate Name : Rohan Deshmukh, Candidate Mob. No: +91 98765 43210, Current Location : Pune, Maharashtra, Current CTC : 6.5 LPA...)'}
@@ -1920,11 +2043,11 @@ export const AddCandidate: React.FC = () => {
                 </div>
                 <div>
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                    Reference 1 Name
+                    Emergency Contact 1 Name
                   </label>
                   <input
                     type="text"
-                    placeholder="Reference name"
+                    placeholder="Emergency contact 1 name"
                     value={manualForm.reference1Name}
                     onChange={(e) => setManualForm({ ...manualForm, reference1Name: e.target.value })}
                     className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
@@ -1932,11 +2055,11 @@ export const AddCandidate: React.FC = () => {
                 </div>
                 <div>
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                    Reference 1 Mobile No.
+                    Emergency Contact 1 Mobile No.
                   </label>
                   <input
                     type="tel"
-                    placeholder="Reference mobile"
+                    placeholder="Emergency contact 1 phone"
                     value={manualForm.reference1Mobile}
                     onChange={(e) => setManualForm({ ...manualForm, reference1Mobile: e.target.value })}
                     className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
@@ -1944,11 +2067,11 @@ export const AddCandidate: React.FC = () => {
                 </div>
                 <div>
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                    Reference 2 Name
+                    Emergency Contact 2 Name
                   </label>
                   <input
                     type="text"
-                    placeholder="Reference name"
+                    placeholder="Emergency contact 2 name"
                     value={manualForm.reference2Name}
                     onChange={(e) => setManualForm({ ...manualForm, reference2Name: e.target.value })}
                     className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
@@ -1956,13 +2079,37 @@ export const AddCandidate: React.FC = () => {
                 </div>
                 <div>
                   <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
-                    Reference 2 Mobile No.
+                    Emergency Contact 2 Mobile No.
                   </label>
                   <input
                     type="tel"
-                    placeholder="Reference mobile"
+                    placeholder="Emergency contact 2 phone"
                     value={manualForm.reference2Mobile}
                     onChange={(e) => setManualForm({ ...manualForm, reference2Mobile: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    HR Name
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="HR name"
+                    value={manualForm.hrName}
+                    onChange={(e) => setManualForm({ ...manualForm, hrName: e.target.value })}
+                    className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase font-bold tracking-wider text-[#73766C] block mb-1">
+                    HR Contact No.
+                  </label>
+                  <input
+                    type="tel"
+                    placeholder="HR contact number"
+                    value={manualForm.hrContactNo}
+                    onChange={(e) => setManualForm({ ...manualForm, hrContactNo: normalizeTenDigitMobile(e.target.value) })}
                     className="h-9 w-full rounded-xl border border-[#E4E7DC] bg-[#F8F9F5] px-3 text-xs text-[#111215] placeholder-[#73766C] focus:border-[#111215] focus:bg-white outline-none"
                   />
                 </div>
@@ -2321,14 +2468,26 @@ export const AddCandidate: React.FC = () => {
                   label="Recruiter Remarks / Candidate Summary"
                   notesValue={manualForm.notes}
                   onNotesChange={(val) => setManualForm((prev) => ({ ...prev, notes: val }))}
+                  onApplyParsed={(parsed) => setManualForm((prev) => mergeParsedIntoManualForm(prev, parsed))}
                   onApplyField={(key, val) => {
                     setManualForm((prev) => {
                       if (key === 'highestEducation') return { ...prev, educationDegree: val };
                       if (key === 'skills') {
                         return { ...prev, skills: prev.skills ? `${prev.skills}, ${val}` : val };
                       }
-                      if (key === 'phone' || key === 'whatsappNo' || key === 'reference1Mobile' || key === 'reference2Mobile') {
+                      if (key === 'phone' || key === 'whatsappNo' || key === 'reference1Mobile' || key === 'reference2Mobile' || key === 'hrContactNo') {
                         return { ...prev, [key]: normalizeTenDigitMobile(val) };
+                      }
+                      if (key === 'dob') {
+                        return { ...prev, dob: normalizeDobToIso(val) };
+                      }
+                      if (key === 'gender') {
+                        const g = normalizeGenderValue(val);
+                        return g ? { ...prev, gender: g } : prev;
+                      }
+                      if (key === 'maritalStatus') {
+                        const m = normalizeMaritalStatusValue(val);
+                        return m ? { ...prev, maritalStatus: m } : prev;
                       }
                       if (key in prev) {
                         return { ...prev, [key]: val };
@@ -2337,6 +2496,10 @@ export const AddCandidate: React.FC = () => {
                     });
                   }}
                   placeholder="Summary of background, interview feedback, or use Quick Fill above..."
+                />
+                <QuickRemarkTagChips
+                  value={manualForm.notes}
+                  onToggle={(tag) => setManualForm((prev) => ({ ...prev, notes: toggleQuickRemarkTag(prev.notes, tag) }))}
                 />
               </div>
             </div>

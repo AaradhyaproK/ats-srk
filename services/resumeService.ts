@@ -7,6 +7,7 @@ import { generateUniqueEnrollmentNumber, generateSignatureToken } from './enroll
 import { incrementAdminCounter } from './adminCounterService';
 import { isEducationMatching } from '../utils/educationMatcher';
 import { detectDomainFromText, resolveCandidateSectorsAndDepartments } from '../data/jobDomains';
+import { normalizeDobToIso, normalizeMaritalStatusValue } from '../utils/candidatePasteParser';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
@@ -64,6 +65,8 @@ export interface ParsedResumeProfile {
   reference1Mobile?: string;
   reference2Name?: string;
   reference2Mobile?: string;
+  hrName?: string;
+  hrContactNo?: string;
   otherCourses?: string;
   referenceGivenBy?: string;
   photoUrl?: string;
@@ -680,6 +683,20 @@ const extractProjectsFromText = (text: string): ResumeProjectEntry[] => {
     }));
 };
 
+const extractDobFromText = (text: string): string => {
+  const match = text.match(
+    /(?:date\s*of\s*birth|d\.?\s*o\.?\s*b\.?|birth\s*date)\s*[:\-–]?\s*([0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{2,4}|[0-9]{1,2}(?:st|nd|rd|th)?[\s,.-]+[a-zA-Z]+[\s,.-]+[0-9]{4}|[a-zA-Z]+[\s,.-]+[0-9]{1,2}(?:st|nd|rd|th)?[\s,.-]+[0-9]{4})/i
+  );
+  if (!match?.[1]) return '';
+  return normalizeDobToIso(match[1]);
+};
+
+const extractMaritalStatusFromText = (text: string): string => {
+  const labeled = text.match(/marital\s*status\s*[:\-–]?\s*(unmarried|married|single|bachelor|spinster)/i);
+  if (labeled?.[1]) return normalizeMaritalStatusValue(labeled[1]);
+  return '';
+};
+
 export const deterministicParse = (text: string, fallbackFileName: string): ParsedResumeProfile => {
   const cleanText = normalizeWhitespace(text.replace(/[•·▪●]/g, '\n• '));
   const email = extractEmailFromText(cleanText);
@@ -697,12 +714,17 @@ export const deterministicParse = (text: string, fallbackFileName: string): Pars
 
   const detectedG = detectCandidateGender({ name, email, summary, resumeText: cleanText });
   const gender = detectedG === 'female' ? 'Female' : detectedG === 'male' ? 'Male' : 'Unspecified';
+  const dob = extractDobFromText(cleanText);
+  const maritalStatus = extractMaritalStatusFromText(cleanText);
 
   return {
     name,
     email,
     phone,
     gender,
+    dob,
+    dateOfBirth: dob,
+    ...(maritalStatus ? { maritalStatus } : {}),
     location,
     domain: detectDomainFromText(cleanText),
     currentTitle: extractCurrentTitle(cleanText, name),

@@ -4058,35 +4058,91 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                       </div>
                     )}
 
-                    {((skillsPanelCandidate as any).registrationAmount || (skillsPanelCandidate as any).paymentMode) && (
+                    {((skillsPanelCandidate as any).registrationAmount || (skillsPanelCandidate as any).paymentMode || (skillsPanelCandidate as any).enrollmentPlan) && (
                       <div>
-                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Registration Payment</span>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Enrollment & Plan</span>
                         <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
                           {(skillsPanelCandidate as any).registrationAmount ? `₹${(skillsPanelCandidate as any).registrationAmount}` : '₹0'} ({(skillsPanelCandidate as any).paymentMode || 'Cash'})
+                          {(skillsPanelCandidate as any).enrollmentPlan ? ` · ${(skillsPanelCandidate as any).enrollmentPlan}` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {(skillsPanelCandidate as any).state && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">State</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).state}
+                        </span>
+                      </div>
+                    )}
+
+                    {((skillsPanelCandidate as any).department || (Array.isArray((skillsPanelCandidate as any).departments) && (skillsPanelCandidate as any).departments.length > 0)) && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Department</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).department || (skillsPanelCandidate as any).departments?.join(', ')}
+                        </span>
+                      </div>
+                    )}
+
+                    {((skillsPanelCandidate as any).sector || (Array.isArray((skillsPanelCandidate as any).sectors) && (skillsPanelCandidate as any).sectors.length > 0)) && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Sector / Industry</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).sector || (skillsPanelCandidate as any).sectors?.join(', ')}
+                        </span>
+                      </div>
+                    )}
+
+                    {((skillsPanelCandidate as any).hrName || (skillsPanelCandidate as any).hrContactNo) && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">HR Contact</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).hrName || 'N/A'}
+                          {(skillsPanelCandidate as any).hrContactNo ? ` (${(skillsPanelCandidate as any).hrContactNo})` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {(skillsPanelCandidate as any).preferredScreeningLanguage && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Screening Language</span>
+                        <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
+                          {(skillsPanelCandidate as any).preferredScreeningLanguage}
                         </span>
                       </div>
                     )}
 
                     {(skillsPanelCandidate as any).residentialAddress && (
                       <div className="col-span-2">
-                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Residential Address</span>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Permanent / Residential Address</span>
                         <span className="font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 block">
                           {(skillsPanelCandidate as any).residentialAddress}
                         </span>
                       </div>
                     )}
 
-                    {((skillsPanelCandidate as any).reference1Name || (skillsPanelCandidate as any).reference2Name) && (
+                    {((skillsPanelCandidate as any).reference1Name || (skillsPanelCandidate as any).reference1Mobile || (skillsPanelCandidate as any).reference2Name || (skillsPanelCandidate as any).reference2Mobile) && (
                       <div className="col-span-2">
-                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">References</span>
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Emergency Contacts</span>
                         <div className="text-xs font-semibold text-slate-800 dark:text-[#d4d4d4] mt-0.5 space-y-0.5">
-                          {(skillsPanelCandidate as any).reference1Name && (
-                            <div>1. {(skillsPanelCandidate as any).reference1Name} {(skillsPanelCandidate as any).reference1Mobile ? `(${(skillsPanelCandidate as any).reference1Mobile})` : ''}</div>
+                          {((skillsPanelCandidate as any).reference1Name || (skillsPanelCandidate as any).reference1Mobile) && (
+                            <div>1. {(skillsPanelCandidate as any).reference1Name || 'Contact 1'} {(skillsPanelCandidate as any).reference1Mobile ? `(${(skillsPanelCandidate as any).reference1Mobile})` : ''}</div>
                           )}
-                          {(skillsPanelCandidate as any).reference2Name && (
-                            <div>2. {(skillsPanelCandidate as any).reference2Name} {(skillsPanelCandidate as any).reference2Mobile ? `(${(skillsPanelCandidate as any).reference2Mobile})` : ''}</div>
+                          {((skillsPanelCandidate as any).reference2Name || (skillsPanelCandidate as any).reference2Mobile) && (
+                            <div>2. {(skillsPanelCandidate as any).reference2Name || 'Contact 2'} {(skillsPanelCandidate as any).reference2Mobile ? `(${(skillsPanelCandidate as any).reference2Mobile})` : ''}</div>
                           )}
                         </div>
+                      </div>
+                    )}
+
+                    {((skillsPanelCandidate as any).additionalText || (skillsPanelCandidate as any).notes) && (
+                      <div className="col-span-2 sm:col-span-4">
+                        <span className="text-[10px] uppercase font-bold text-gray-400 dark:text-[#6b7280] block">Recruiter Notes / Remarks</span>
+                        <span className="font-medium text-slate-700 dark:text-[#d4d4d4] mt-0.5 block whitespace-pre-line">
+                          {(skillsPanelCandidate as any).additionalText || (skillsPanelCandidate as any).notes}
+                        </span>
                       </div>
                     )}
 
