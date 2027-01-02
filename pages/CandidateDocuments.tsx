@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { collection, doc, getDocs, limit, query, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, updateDoc } from 'firebase/firestore';
 import {
   Check,
   Copy,
@@ -60,6 +60,7 @@ const CandidateDocuments: React.FC = () => {
   const [planFilter, setPlanFilter] = useState<'all' | '1yr' | 'lifetime'>('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const creatorSigCacheRef = useRef<Record<string, string>>({});
   const [receiptModalCandidate, setReceiptModalCandidate] = useState<CandidateDocRecord | null>(null);
   const [receiptPdfUrl, setReceiptPdfUrl] = useState<string | null>(null);
 
@@ -224,10 +225,40 @@ const CandidateDocuments: React.FC = () => {
     return filteredCandidates.slice(start, start + CANDIDATES_PER_PAGE);
   }, [filteredCandidates, currentPage]);
 
+  const resolveCandidateReceiptSignature = async (candidate: CandidateDocRecord): Promise<string> => {
+    const creatorUid = String((candidate as any)?.createdBy?.uid || (candidate as any)?.recruiterUID || '').trim();
+    let creatorSig = '';
+
+    if (creatorUid) {
+      if (creatorUid === userProfile?.uid && userProfile?.recruiterSignature) {
+        creatorSig = userProfile.recruiterSignature;
+      } else if (creatorUid in creatorSigCacheRef.current) {
+        creatorSig = creatorSigCacheRef.current[creatorUid];
+      } else {
+        try {
+          const [profSnap, userSnap] = await Promise.all([
+            getDoc(doc(db, 'profiles', creatorUid)).catch(() => null),
+            getDoc(doc(db, 'users', creatorUid)).catch(() => null),
+          ]);
+          const sigFromProfile =
+            (profSnap?.exists() ? profSnap.data()?.recruiterSignature : '') ||
+            (userSnap?.exists() ? userSnap.data()?.recruiterSignature : '') ||
+            '';
+          creatorSigCacheRef.current[creatorUid] = sigFromProfile;
+          creatorSig = sigFromProfile;
+        } catch {
+          creatorSig = '';
+        }
+      }
+    }
+
+    const rawSig = creatorSig || candidate.recruiterSignature || userProfile?.recruiterSignature || '';
+    return removeSignatureBackgroundFromDataUrl(rawSig);
+  };
+
   const handleOpenReceipt = async (candidate: CandidateDocRecord) => {
     if (receiptPdfUrl) URL.revokeObjectURL(receiptPdfUrl);
-    const rawSig = userProfile?.recruiterSignature || candidate.recruiterSignature || '';
-    const cleanedSig = await removeSignatureBackgroundFromDataUrl(rawSig);
+    const cleanedSig = await resolveCandidateReceiptSignature(candidate);
     const blob = generateRegistrationReceiptPdf({
       ...candidate,
       recruiterSignature: cleanedSig,
@@ -238,8 +269,7 @@ const CandidateDocuments: React.FC = () => {
   };
 
   const handleDownloadReceipt = async (candidate: CandidateDocRecord) => {
-    const rawSig = userProfile?.recruiterSignature || candidate.recruiterSignature || '';
-    const cleanedSig = await removeSignatureBackgroundFromDataUrl(rawSig);
+    const cleanedSig = await resolveCandidateReceiptSignature(candidate);
     const blob = generateRegistrationReceiptPdf({
       ...candidate,
       recruiterSignature: cleanedSig,
