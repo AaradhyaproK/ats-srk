@@ -4,6 +4,7 @@ import { auth, db } from '../services/firebase';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useMessageBox } from '../components/MessageBox';
 import { useTheme } from '../context/ThemeContext';
+import { cleanAndCropSignatureCanvas, uploadSignatureDataUrlToCloudinary } from '../services/enrollmentService';
 import { useAuth } from '../context/AuthContext';
 import { isPrimaryRecruiter } from '../utils/recruiterPermissions';
 import { sendWhatsAppMessage } from '../services/waSenderService';
@@ -109,6 +110,12 @@ const Profile: React.FC = () => {
 
     setSaving(true);
     try {
+      const uploadedSigUrl = formData.recruiterSignature
+        ? await uploadSignatureDataUrlToCloudinary(formData.recruiterSignature)
+        : '';
+      if (uploadedSigUrl !== formData.recruiterSignature) {
+        setFormData((prev) => ({ ...prev, recruiterSignature: uploadedSigUrl }));
+      }
       const updatedData = {
         displayName: formData.displayName.trim(),
         fullname: formData.displayName.trim(),
@@ -117,7 +124,7 @@ const Profile: React.FC = () => {
         phone: formData.phoneNumber.trim(),
         whatsappSessionId: formData.whatsappSessionId.trim(),
         whatsappSessionPasscode: formData.whatsappSessionPasscode.trim(),
-        recruiterSignature: formData.recruiterSignature || '',
+        recruiterSignature: uploadedSigUrl,
         updatedAt: new Date().toISOString()
       };
 
@@ -147,8 +154,8 @@ const Profile: React.FC = () => {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxW = 420;
-        const maxH = 140;
+        const maxW = 1200;
+        const maxH = 480;
         const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
         const w = Math.max(1, Math.round(img.width * ratio));
         const h = Math.max(1, Math.round(img.height * ratio));
@@ -157,9 +164,11 @@ const Profile: React.FC = () => {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = canvas.toDataURL('image/png');
+        const dataUrl = cleanAndCropSignatureCanvas(canvas);
         setFormData((prev) => ({ ...prev, recruiterSignature: dataUrl }));
       };
       img.src = String(reader.result || '');
@@ -210,7 +219,7 @@ const Profile: React.FC = () => {
     isDrawingRef.current = false;
     const canvas = sigCanvasRef.current;
     if (canvas && hasDrawnSignature) {
-      setFormData((prev) => ({ ...prev, recruiterSignature: canvas.toDataURL('image/png') }));
+      setFormData((prev) => ({ ...prev, recruiterSignature: cleanAndCropSignatureCanvas(canvas) }));
     }
   };
 
@@ -232,8 +241,12 @@ const Profile: React.FC = () => {
     const sigToSave = sigOverride !== undefined ? sigOverride : formData.recruiterSignature;
     setSavingSignature(true);
     try {
+      const uploadedSigUrl = sigToSave ? await uploadSignatureDataUrlToCloudinary(sigToSave) : '';
+      if (uploadedSigUrl !== formData.recruiterSignature && sigToSave) {
+        setFormData((prev) => ({ ...prev, recruiterSignature: uploadedSigUrl }));
+      }
       const sigData = {
-        recruiterSignature: sigToSave || '',
+        recruiterSignature: uploadedSigUrl,
         updatedAt: new Date().toISOString(),
       };
       await Promise.all([

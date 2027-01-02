@@ -614,6 +614,7 @@ const ResumeDump: React.FC = () => {
   const [isDraggingResume, setIsDraggingResume] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'available' | 'hired' | 'blocked'>('available');
   const [enrollmentFilter, setEnrollmentFilter] = useState<'all' | 'enrolled' | 'non_enrolled'>('all');
+  const [enrollmentSort, setEnrollmentSort] = useState<'default' | 'asc' | 'desc'>('default');
   const [employmentTypeFilter, setEmploymentTypeFilter] = useState<string>('all');
   const [skillFilter, setSkillFilter] = useState<string>('all');
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
@@ -1737,8 +1738,34 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
       });
     }
 
+    if (enrollmentSort !== 'default') {
+      const parseTuple = (raw?: string): number[] | null => {
+        const parts = String(raw || '').match(/\d+/g);
+        if (!parts || parts.length === 0) return null;
+        return parts.map((n) => parseInt(n, 10));
+      };
+      const compareTuples = (a: number[], b: number[]): number => {
+        const len = Math.max(a.length, b.length);
+        for (let i = 0; i < len; i++) {
+          const av = a[i] ?? 0;
+          const bv = b[i] ?? 0;
+          if (av !== bv) return av - bv;
+        }
+        return 0;
+      };
+      result = [...result].sort((a, b) => {
+        const ta = parseTuple(a.enrollmentNumber);
+        const tb = parseTuple(b.enrollmentNumber);
+        if (!ta && !tb) return 0;
+        if (!ta) return 1;
+        if (!tb) return -1;
+        const cmp = compareTuples(ta, tb);
+        return enrollmentSort === 'asc' ? cmp : -cmp;
+      });
+    }
+
     return result;
-  }, [candidatesWithScores, searchTerm, statusFilter, enrollmentFilter, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, educationQualFilter, educationSpecFilter, selectedEducation, sourceFilter, dateFilter, selectedJobId, strictGender, strictLocation, strictEducation, strictExperience, isTrialActive, aiActiveFilters]);
+  }, [candidatesWithScores, searchTerm, statusFilter, enrollmentFilter, enrollmentSort, employmentTypeFilter, skillFilter, selectedSkills, titleFilter, expFilter, locationFilter, matchScoreFilter, educationFilter, educationQualFilter, educationSpecFilter, selectedEducation, sourceFilter, dateFilter, selectedJobId, strictGender, strictLocation, strictEducation, strictExperience, isTrialActive, aiActiveFilters]);
 
   const isSearchOrFilterActive = useMemo(() => {
     return Boolean(
@@ -2510,6 +2537,44 @@ const mapCandidateDocForDump = (snapshotDoc: any): ResumeDumpCandidate => {
                 }`}
               >
                 General Pool
+              </button>
+            </div>
+
+            {/* Enrollment ID Sort: Default / Asc / Desc */}
+            <div className="flex items-center gap-1 bg-white border border-[#E4E7DC] rounded-full p-1 text-xs shadow-2xs">
+              <span className="pl-2.5 pr-1 text-[11px] font-bold text-[#575A51] hidden sm:inline">Enroll ID:</span>
+              <button
+                type="button"
+                onClick={() => setEnrollmentSort('default')}
+                style={enrollmentSort === 'default' ? { backgroundColor: '#111215', color: '#FFFFFF' } : { color: '#111215' }}
+                className={`px-2.5 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                  enrollmentSort === 'default' ? 'shadow-xs' : 'hover:bg-[#F0F2EB]'
+                }`}
+                title="Default order"
+              >
+                Latest
+              </button>
+              <button
+                type="button"
+                onClick={() => setEnrollmentSort('asc')}
+                style={enrollmentSort === 'asc' ? { backgroundColor: '#111215', color: '#FFFFFF' } : { color: '#111215' }}
+                className={`px-2.5 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                  enrollmentSort === 'asc' ? 'shadow-xs' : 'hover:bg-[#F0F2EB]'
+                }`}
+                title="Sort by Enrollment ID ascending (e.g. 2026/12/01 → 2026/12/61)"
+              >
+                Asc ↑
+              </button>
+              <button
+                type="button"
+                onClick={() => setEnrollmentSort('desc')}
+                style={enrollmentSort === 'desc' ? { backgroundColor: '#111215', color: '#FFFFFF' } : { color: '#111215' }}
+                className={`px-2.5 py-1 rounded-full font-semibold transition-all cursor-pointer ${
+                  enrollmentSort === 'desc' ? 'shadow-xs' : 'hover:bg-[#F0F2EB]'
+                }`}
+                title="Sort by Enrollment ID descending (e.g. 2027/01/03 → 2026/12/61)"
+              >
+                Desc ↓
               </button>
             </div>
 

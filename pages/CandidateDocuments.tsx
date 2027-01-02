@@ -21,6 +21,7 @@ import { dedupeCandidatesByIdentity } from '../services/candidateIdentity';
 import {
   buildCandidateOnboardMessage,
   generateRegistrationReceiptPdf,
+  removeSignatureBackgroundFromDataUrl,
 } from '../services/enrollmentService';
 
 const CANDIDATES_PER_PAGE = 10;
@@ -223,21 +224,25 @@ const CandidateDocuments: React.FC = () => {
     return filteredCandidates.slice(start, start + CANDIDATES_PER_PAGE);
   }, [filteredCandidates, currentPage]);
 
-  const handleOpenReceipt = (candidate: CandidateDocRecord) => {
+  const handleOpenReceipt = async (candidate: CandidateDocRecord) => {
     if (receiptPdfUrl) URL.revokeObjectURL(receiptPdfUrl);
+    const rawSig = userProfile?.recruiterSignature || candidate.recruiterSignature || '';
+    const cleanedSig = await removeSignatureBackgroundFromDataUrl(rawSig);
     const blob = generateRegistrationReceiptPdf({
       ...candidate,
-      recruiterSignature: candidate.recruiterSignature || userProfile?.recruiterSignature || '',
+      recruiterSignature: cleanedSig,
     });
     const url = URL.createObjectURL(blob);
     setReceiptPdfUrl(url);
     setReceiptModalCandidate(candidate);
   };
 
-  const handleDownloadReceipt = (candidate: CandidateDocRecord) => {
+  const handleDownloadReceipt = async (candidate: CandidateDocRecord) => {
+    const rawSig = userProfile?.recruiterSignature || candidate.recruiterSignature || '';
+    const cleanedSig = await removeSignatureBackgroundFromDataUrl(rawSig);
     const blob = generateRegistrationReceiptPdf({
       ...candidate,
-      recruiterSignature: candidate.recruiterSignature || userProfile?.recruiterSignature || '',
+      recruiterSignature: cleanedSig,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

@@ -2,6 +2,7 @@ import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { jsPDF } from 'jspdf';
 import { SRK_LOGO_PNG_DATA_URL, SRK_LOGO_ASPECT_RATIO } from './srkLogoData';
 import { db } from './firebase';
+import { uploadToCloudinary } from './api';
 
 const ENROLLMENT_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -84,6 +85,181 @@ export const getEnrollmentSignatureLink = (token: string): string => {
  * Downscales and compresses a signature canvas to a lightweight JPEG data URL
  * so the generated consent PDF stays minimal in size.
  */
+const signatureBgCache = new Map<string, string>();
+
+/**
+ * Removes white / light-gray backgrounds from a signature canvas and crops tight to ink strokes.
+ */
+export const cleanAndCropSignatureCanvas = (sourceCanvas: HTMLCanvasElement): string => {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  if (!w || !h) return sourceCanvas.toDataURL('image/png');
+
+  const work = document.createElement('canvas');
+  work.width = w;
+  work.height = h;
+  const ctx = work.getContext('2d');
+  if (!ctx) return sourceCanvas.toDataURL('image/png');
+  ctx.drawImage(sourceCanvas, 0, 0);
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+
+  // Check if the image already has a transparent background (e.g. transparent PNG or drawn canvas)
+  let transparentCount = 0;
+  const totalPixels = w * h;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 10) transparentCount++;
+  }
+  const alreadyTransparent = totalPixels > 0 && transparentCount / totalPixels > 0.05;
+
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const a = data[i + 3];
+
+      if (alreadyTransparent) {
+        if (a > 5) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+        continue;
+      }
+
+      if (a < 15) {
+        data[i + 3] = 0;
+        continue;
+      }
+
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      const sat = maxC - minC;
+
+      // Paper background has low saturation and medium/high brightness (handles gray paper shadows too)
+      if (sat < 28 && minC > 115) {
+        data[i + 3] = 0;
+        continue;
+      }
+      if (sat < 40 && minC > 135) {
+        const alphaScale = Math.max(0, Math.min(1, (165 - minC) / 30));
+        data[i + 3] = Math.round(a * alphaScale);
+      }
+
+      if (data[i + 3] > 20) {
+        data[i] = Math.max(0, Math.round(r * 0.85));
+        data[i + 1] = Math.max(0, Math.round(g * 0.85));
+        data[i + 2] = Math.min(255, Math.round(b * 1.05));
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (!alreadyTransparent) {
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  if (maxX < minX || maxY < minY) {
+    return work.toDataURL('image/png');
+  }
+
+  const pad = 6;
+  const sx = Math.max(0, minX - pad);
+  const sy = Math.max(0, minY - pad);
+  const sw = Math.min(w - sx, maxX - minX + 1 + pad * 2);
+  const sh = Math.min(h - sy, maxY - minY + 1 + pad * 2);
+
+  const out = document.createElement('canvas');
+  const maxOutW = 1200;
+  const scale = Math.min(1, maxOutW / Math.max(1, sw));
+  out.width = Math.max(1, Math.round(sw * scale));
+  out.height = Math.max(1, Math.round(sh * scale));
+  const outCtx = out.getContext('2d');
+  if (!outCtx) return work.toDataURL('image/png');
+  outCtx.imageSmoothingEnabled = true;
+  outCtx.imageSmoothingQuality = 'high';
+  outCtx.clearRect(0, 0, out.width, out.height);
+  outCtx.drawImage(work, sx, sy, sw, sh, 0, 0, out.width, out.height);
+  return out.toDataURL('image/png');
+};
+
+/**
+ * Uploads a cleaned signature dataUrl to Cloudinary and returns the hosted HTTPS URL.
+ * Falls back to the original value if already an HTTPS URL or if upload fails.
+ */
+export const uploadSignatureDataUrlToCloudinary = async (sigValue?: string): Promise<string> => {
+  const raw = String(sigValue || '').trim();
+  if (!raw || raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+  if (!raw.startsWith('data:image/')) return raw;
+
+  try {
+    const res = await fetch(raw);
+    const blob = await res.blob();
+    const url = await uploadToCloudinary(blob, 'image');
+    return url || raw;
+  } catch (err) {
+    console.warn('Cloudinary signature upload fallback:', err);
+    return raw;
+  }
+};
+
+/**
+ * Strips white/light background and tight-crops an existing data:image or HTTPS signature URL.
+ */
+export const removeSignatureBackgroundFromDataUrl = async (dataUrl?: string): Promise<string> => {
+  const raw = String(dataUrl || '').trim();
+  if (!raw || (!raw.startsWith('data:image/') && !raw.startsWith('http://') && !raw.startsWith('https://'))) {
+    return raw;
+  }
+  const cached = signatureBgCache.get(raw);
+  if (cached) return cached;
+
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      try {
+        const maxW = 1200;
+        const maxH = 500;
+        const ratio = Math.min(maxW / Math.max(1, img.width), maxH / Math.max(1, img.height), 1);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * ratio));
+        canvas.height = Math.max(1, Math.round(img.height * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(raw);
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const cleaned = cleanAndCropSignatureCanvas(canvas);
+        signatureBgCache.set(raw, cleaned);
+        resolve(cleaned);
+      } catch {
+        resolve(raw);
+      }
+    };
+    img.onerror = () => resolve(raw);
+    img.src = raw;
+  });
+};
+
 export const compressSignatureCanvas = (sourceCanvas: HTMLCanvasElement): string => {
   const maxW = 420;
   const maxH = 140;
@@ -717,46 +893,58 @@ export const generateRegistrationReceiptPdf = (candidate: Record<string, any>): 
   doc.text('Note : our any charges is not refundable.', margin + 6, pillY + pillH + 7.5);
 
   // Bottom Right Signatory / SRK Verified E-Receipt Block
-  const sigCenterX = pageWidth - margin - 38;
+  const sigCenterX = pageWidth - margin - 40;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(17, 18, 21);
-  doc.text('SRK Placement & Multiservices', sigCenterX, pillY - 1, { align: 'center' });
+  doc.text('SRK Placement & Multiservices', sigCenterX, pillY - 5, { align: 'center' });
 
   const recruiterSigUrl = String(candidate.recruiterSignature || '').trim();
   if (recruiterSigUrl.startsWith('data:image/')) {
     try {
       const imgType = recruiterSigUrl.includes('image/jpeg') || recruiterSigUrl.includes('image/jpg') ? 'JPEG' : 'PNG';
-      const sigBoxW = 32;
-      const sigBoxH = 10.5;
-      doc.addImage(recruiterSigUrl, imgType, sigCenterX - sigBoxW / 2, pillY + 1.5, sigBoxW, sigBoxH, undefined, 'FAST');
+      const maxBoxW = 50;
+      const maxBoxH = 18;
+      let drawW = maxBoxW;
+      let drawH = maxBoxH;
+      try {
+        const props = doc.getImageProperties(recruiterSigUrl);
+        if (props?.width && props?.height) {
+          const fit = Math.min(maxBoxW / props.width, maxBoxH / props.height);
+          drawW = props.width * fit;
+          drawH = props.height * fit;
+        }
+      } catch {}
+      const drawX = sigCenterX - drawW / 2;
+      const drawY = pillY + 15.5 - drawH;
+      doc.addImage(recruiterSigUrl, imgType, drawX, drawY, drawW, drawH, undefined, 'NONE');
     } catch {
       doc.setTextColor(87, 90, 81);
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(6.8);
-      doc.text('Computer generated e-receipt', sigCenterX, pillY + 8, { align: 'center' });
+      doc.text('Computer generated e-receipt', sigCenterX, pillY + 9, { align: 'center' });
     }
   } else {
     doc.setTextColor(87, 90, 81);
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(6.8);
-    doc.text('Computer generated e-receipt • Signature not required', sigCenterX, pillY + 8, { align: 'center' });
+    doc.text('Computer generated e-receipt • Signature not required', sigCenterX, pillY + 9, { align: 'center' });
   }
 
   // Signature line & Authorised signatory label
   doc.setDrawColor(60, 62, 66);
   doc.setLineWidth(0.3);
-  doc.line(sigCenterX - 20, pillY + 13.5, sigCenterX + 20, pillY + 13.5);
+  doc.line(sigCenterX - 24, pillY + 16.5, sigCenterX + 24, pillY + 16.5);
 
   doc.setTextColor(17, 18, 21);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
-  doc.text('Authorised signatory', sigCenterX, pillY + 17.5, { align: 'center' });
+  doc.text('Authorised signatory', sigCenterX, pillY + 20.3, { align: 'center' });
 
   // SRK Verified Badge
   const stampW = 34;
   const stampH = 5.4;
-  const stampY = pillY + 19.5;
+  const stampY = pillY + 22.2;
   doc.setDrawColor(5, 150, 105);
   doc.setFillColor(236, 253, 245);
   doc.setLineWidth(0.35);
@@ -1046,7 +1234,7 @@ export const generateInterviewCallLetterPdf = (
   if (sigUrl.startsWith('data:image/')) {
     try {
       const imgType = sigUrl.includes('image/jpeg') || sigUrl.includes('image/jpg') ? 'JPEG' : 'PNG';
-      doc.addImage(sigUrl, imgType, sigCenterX - 15, footerY + 7.5, 30, 9.5, undefined, 'FAST');
+      doc.addImage(sigUrl, imgType, sigCenterX - 21, footerY + 6.5, 42, 13.5, undefined, 'NONE');
     } catch {
       // ignore invalid image
     }

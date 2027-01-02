@@ -14,6 +14,7 @@ import {
   isPrimaryRecruiter,
 } from '../utils/recruiterPermissions';
 import { Users, UserPlus, Shield, Activity, Clock, CheckCircle2, AlertCircle, X, Sparkles, Briefcase, Mail, Phone, Key, PenTool, Upload, Trash2, Edit, BadgeCheck } from 'lucide-react';
+import { cleanAndCropSignatureCanvas, uploadSignatureDataUrlToCloudinary } from '../services/enrollmentService';
 
 export const RecruiterTeamPanel: React.FC = () => {
   const { user, userProfile } = useAuth();
@@ -122,6 +123,7 @@ export const RecruiterTeamPanel: React.FC = () => {
       const subUid = userCred.user.uid;
 
       // 2. Write Secondary Recruiter doc to main Firestore database
+      const uploadedSubSig = subSignature ? await uploadSignatureDataUrlToCloudinary(subSignature) : '';
       const subData = {
         uid: subUid,
         email: email.trim(),
@@ -132,7 +134,7 @@ export const RecruiterTeamPanel: React.FC = () => {
         parentRecruiterId: primaryUid,
         teamId: primaryUid,
         designation: 'Sub-Recruiter',
-        recruiterSignature: subSignature || '',
+        recruiterSignature: uploadedSubSig,
         permissions: subPermissions,
         adminVerified: true,
         createdAt: serverTimestamp()
@@ -196,8 +198,8 @@ export const RecruiterTeamPanel: React.FC = () => {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxW = 420;
-        const maxH = 140;
+        const maxW = 1200;
+        const maxH = 480;
         const ratio = Math.min(maxW / img.width, maxH / img.height, 1);
         const w = Math.max(1, Math.round(img.width * ratio));
         const h = Math.max(1, Math.round(img.height * ratio));
@@ -206,9 +208,11 @@ export const RecruiterTeamPanel: React.FC = () => {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        onLoaded(canvas.toDataURL('image/png'));
+        onLoaded(cleanAndCropSignatureCanvas(canvas));
       };
       img.src = String(reader.result || '');
     };
@@ -233,9 +237,13 @@ export const RecruiterTeamPanel: React.FC = () => {
     if (!editingMember) return;
     setSavingMemberEdit(true);
     try {
+      const uploadedSubSig = subSignature ? await uploadSignatureDataUrlToCloudinary(subSignature) : '';
+      if (uploadedSubSig !== subSignature) {
+        setSubSignature(uploadedSubSig);
+      }
       const updatePayload = {
         permissions: subPermissions,
-        recruiterSignature: subSignature || '',
+        recruiterSignature: uploadedSubSig,
         updatedAt: serverTimestamp(),
       };
       await Promise.all([

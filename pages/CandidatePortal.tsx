@@ -87,7 +87,7 @@ import Logo from '../components/Logo';
 import HireXLogo, { HireXMark } from '../components/HireXLogo';
 import { useTheme } from '../context/ThemeContext';
 import { useFreeTrial } from '../hooks/useFreeTrial';
-import { generateRegistrationReceiptPdf, generateInterviewCallLetterPdf } from '../services/enrollmentService';
+import { generateRegistrationReceiptPdf, generateInterviewCallLetterPdf, removeSignatureBackgroundFromDataUrl } from '../services/enrollmentService';
 import { auth, db } from '../services/firebase';
 import { calculateJobMatchScore, JobMatchResult, CandidateMatchProfile } from '../services/jobMatchService';
 import { speak, stopSpeech } from '../lib/tts';
@@ -8211,8 +8211,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => {
-                        const pdfBlob = generateRegistrationReceiptPdf(candidate);
+                      onClick={async () => {
+                        const cleanedSig = await removeSignatureBackgroundFromDataUrl(candidate?.recruiterSignature);
+                        const pdfBlob = generateRegistrationReceiptPdf({ ...candidate, recruiterSignature: cleanedSig });
                         const url = URL.createObjectURL(pdfBlob);
                         setReceiptPdfUrl(url);
                         setShowReceiptModal(true);
@@ -8224,8 +8225,9 @@ export const CandidatePortal: React.FC<CandidatePortalProps> = ({ initialTab, in
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        const pdfBlob = generateRegistrationReceiptPdf(candidate);
+                      onClick={async () => {
+                        const cleanedSig = await removeSignatureBackgroundFromDataUrl(candidate?.recruiterSignature);
+                        const pdfBlob = generateRegistrationReceiptPdf({ ...candidate, recruiterSignature: cleanedSig });
                         const url = URL.createObjectURL(pdfBlob);
                         const a = document.createElement('a');
                         a.href = url;
