@@ -7,7 +7,7 @@ import { generateUniqueEnrollmentNumber, generateSignatureToken } from './enroll
 import { incrementAdminCounter } from './adminCounterService';
 import { isEducationMatching } from '../utils/educationMatcher';
 import { detectDomainFromText, resolveCandidateSectorsAndDepartments } from '../data/jobDomains';
-import { normalizeDobToIso, normalizeMaritalStatusValue } from '../utils/candidatePasteParser';
+import { normalizeDobToIso, normalizeMaritalStatusValue, parsePastedCandidateDetails } from '../utils/candidatePasteParser';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
@@ -530,14 +530,14 @@ const extractSection = (text: string, headings: RegExp) => {
   return section.join('\n');
 };
 
-const NON_NAME_LINE_REGEX = /\b(resume|curriculum\s*vitae|biodata|cv|profile|summary|objective|experience|education|skills|projects|declaration|personal\s*details|references|address|contact|mobile|phone|email|linkedin|github|portfolio|india|maharashtra|pune|mumbai|nashik|nagpur|thane|delhi|bangalore|bengaluru|hyderabad|chennai|kolkata|road|street|nagar|colony|sector|engineer|developer|manager|analyst|consultant|specialist|designer|recruiter|accountant|executive|intern)\b/i;
+const NON_NAME_LINE_REGEX = /\b(resume|curriculum\s*vitae|biodata|bio\s*data|cv|profile|summary|objective|experience|education|skills|projects|declaration|personal\s*details|references|address|contact|mobile|phone|email|linkedin|github|portfolio|india|maharashtra|pune|mumbai|nashik|nagpur|thane|delhi|bangalore|bengaluru|hyderabad|chennai|kolkata|road|street|nagar|colony|sector|engineer|developer|manager|analyst|consultant|specialist|designer|recruiter|accountant|executive|intern|application|details|information|candidate|applicant|form|sheet|data|particulars|career|work|qualification|qualifications|academic|employment|technical|languages|hobbies|interests|strengths|achievements|certifications|page|date|signature|place|fresher|experienced|dob|gender|marital|nationality|father|mother|salary|ctc|notice|period|company|designation|hr)\b/i;
 
 const extractName = (text: string, fallbackFileName: string, extractedEmail = '') => {
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 20);
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 50);
 
-  // 1. Explicit "Name: ..." label
+  // 1. Explicit "Name: ..." label (check up to 50 lines)
   for (const line of lines) {
-    const labelMatch = line.match(/^(?:candidate\s*name|full\s*name|applicant\s*name|name)\s*[:\-]\s*(.+)$/i);
+    const labelMatch = line.match(/^(?:candidate\s*name|full\s*name|applicant\s*name|name\s*of\s*(?:the\s*)?(?:candidate|applicant)|name)\s*[:\-–]+\s*(.+)$/i);
     if (labelMatch && labelMatch[1]) {
       const cleaned = labelMatch[1]
         .replace(EMAIL_REGEX, '')
@@ -545,16 +545,17 @@ const extractName = (text: string, fallbackFileName: string, extractedEmail = ''
         .replace(/^(?:mr|mrs|ms|miss|dr)\.?\s+/i, '')
         .replace(/\s+/g, ' ')
         .trim();
-      if (cleaned.length >= 3 && cleaned.length <= 55 && /^[a-zA-Z][a-zA-Z .'’-]+$/.test(cleaned)) {
+      if (cleaned.length >= 3 && cleaned.length <= 55 && /^[a-zA-Z][a-zA-Z .'’-]+$/.test(cleaned) && !NON_NAME_LINE_REGEX.test(cleaned)) {
         return cleaned;
       }
     }
   }
 
   // 2. Top lines (cleaning inline emails, phones, URLs, and pipe/bullet separators)
-  for (const rawLine of lines.slice(0, 12)) {
+  for (const rawLine of lines.slice(0, 15)) {
     const segments = rawLine.split(/[|•·]+/).map((s) => s.trim()).filter(Boolean);
     for (const seg of segments) {
+      if (seg.includes(':')) continue;
       const candidate = seg
         .replace(URL_REGEX, '')
         .replace(EMAIL_REGEX, '')
@@ -573,7 +574,7 @@ const extractName = (text: string, fallbackFileName: string, extractedEmail = ''
         /^[a-zA-Z][a-zA-Z .'’-]+$/.test(candidate) &&
         !NON_NAME_LINE_REGEX.test(candidate)
       ) {
-        // Prefer multi-word names; accept single-word only if uppercase/title-cased and near top
+        // Prefer multi-word names; accept single-word only if near top
         if (words.length >= 2 || lines.indexOf(rawLine) <= 2) {
           return candidate;
         }
@@ -626,6 +627,10 @@ const extractExperienceYears = (text: string) => {
   const explicit = Array.from(text.matchAll(/(\d{1,2}(?:\.\d+)?)\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:work\s+|total\s+|relevant\s+|industry\s+)?experience/gi))
     .map((match) => Number(match[1])).filter((value) => value >= 0 && value <= 60);
   if (explicit.length) return Math.max(...explicit);
+
+  const labeledExp = Array.from(text.matchAll(/(?:work\s*experience|total\s*experience|experience|\bexp\b)\s*(?:\/\s*field)?\s*[:\-–]\s*(\d{1,2}(?:\.\d+)?)\+?\s*(?:years?|yrs?)?/gi))
+    .map((match) => Number(match[1])).filter((value) => value >= 0 && value <= 60);
+  if (labeledExp.length) return Math.max(...labeledExp);
 
   const monthsExplicit = Array.from(text.matchAll(/(\d{1,2})\s*months?\s+(?:of\s+)?(?:work\s+|internship\s+)?experience/gi))
     .map((match) => Number(match[1])).filter((value) => value > 0 && value <= 120);
@@ -699,23 +704,39 @@ const extractMaritalStatusFromText = (text: string): string => {
 
 export const deterministicParse = (text: string, fallbackFileName: string): ParsedResumeProfile => {
   const cleanText = normalizeWhitespace(text.replace(/[•·▪●]/g, '\n• '));
-  const email = extractEmailFromText(cleanText);
-  const phone = formatExtractedPhone(extractPhoneFromText(cleanText));
-  const name = extractName(cleanText, fallbackFileName, email);
+  const structured = parsePastedCandidateDetails(cleanText);
+  const email = extractEmailFromText(cleanText) || structured.email || '';
+  const phone = formatExtractedPhone(extractPhoneFromText(cleanText)) || structured.phone || '';
+  const name = (structured.name && !NON_NAME_LINE_REGEX.test(structured.name) ? structured.name : '') || extractName(cleanText, fallbackFileName, email);
   const urls = cleanText.match(URL_REGEX) || [];
-  const summary = extractSection(cleanText, /^(?:professional\s+|career\s+|executive\s+|profile\s+|personal\s+)?(summary|profile|objective|about(?:\s+me)?|overview|background)(?:\s+of\s+experience|\s+statement)?\s*:?$/i).replace(/\n/g, ' ').slice(0, 1000);
-  const topLines = cleanText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 25);
-  const labeledLocation = topLines.find((line) => /^(?:location|city|address|residential\s*address|current\s*location)\s*[:\-]\s*(.+)$/i.test(line));
-  const rawLocation = labeledLocation
-    ? labeledLocation.replace(/^(?:location|city|address|residential\s*address|current\s*location)\s*[:\-]\s*/i, '').trim()
-    : (topLines.find((line) => /\b(?:india|maharashtra|pune|mumbai|delhi|bengaluru|bangalore|hyderabad|chennai|kolkata|noida|gurugram|gurgaon|nashik|nagpur|thane|aurangabad|kolhapur|satara|solapur|jalgaon|remote)\b/i.test(line)
+  const allLines = cleanText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const summarySection = extractSection(cleanText, /^(?:professional\s+|career\s+|executive\s+|profile\s+|personal\s+)?(summary|profile|objective|about(?:\s+me)?|overview|background)(?:\s+of\s+experience|\s+statement)?\s*:?$/i).replace(/\n/g, ' ').slice(0, 1000);
+  const summary = summarySection || allLines
+    .filter((l) => l.length >= 35 && l.length <= 280 && !EMAIL_REGEX.test(l) && !PHONE_REGEX.test(l) && !l.includes(':'))
+    .slice(0, 2)
+    .join(' ')
+    .slice(0, 600);
+
+  const labeledLocationLine = allLines.find((line) => /^(?:current\s*location|location|current\s*city|city|address|residential\s*address|permanent\s*location)\s*[:\-–]\s*(.+)$/i.test(line));
+  const rawLocation =
+    structured.location ||
+    (labeledLocationLine ? labeledLocationLine.replace(/^(?:current\s*location|location|current\s*city|city|address|residential\s*address|permanent\s*location)\s*[:\-–]\s*/i, '').trim() : '') ||
+    (allLines.find((line) => /\b(?:india|maharashtra|pune|mumbai|delhi|bengaluru|bangalore|hyderabad|chennai|kolkata|noida|gurugram|gurgaon|nashik|nagpur|thane|aurangabad|kolhapur|satara|solapur|jalgaon|remote)\b/i.test(line)
       && !EMAIL_REGEX.test(line) && !PHONE_REGEX.test(line) && line.length <= 120) || '');
   const location = normalizeStandardCityName(rawLocation) || rawLocation;
 
   const detectedG = detectCandidateGender({ name, email, summary, resumeText: cleanText });
-  const gender = detectedG === 'female' ? 'Female' : detectedG === 'male' ? 'Male' : 'Unspecified';
-  const dob = extractDobFromText(cleanText);
-  const maritalStatus = extractMaritalStatusFromText(cleanText);
+  const gender = structured.gender || (detectedG === 'female' ? 'Female' : detectedG === 'male' ? 'Male' : 'Unspecified');
+  const dob = structured.dob || extractDobFromText(cleanText);
+  const maritalStatus = structured.maritalStatus || extractMaritalStatusFromText(cleanText);
+  const parsedEdu = extractEducation(cleanText);
+  const education = parsedEdu.length > 0
+    ? parsedEdu
+    : (structured.educationDegree ? [{ degree: structured.educationDegree, institution: '', year: '' }] : []);
+  const extractedSkills = sanitizeDomainSkills(extractSkillSignals(cleanText));
+  const structuredSkills = structured.skills ? structured.skills.split(/[,;]+/).map((s) => s.trim()).filter(Boolean) : [];
+  const skills = Array.from(new Set([...extractedSkills, ...structuredSkills]));
+  const expYears = extractExperienceYears(cleanText) || (structured.totalExperienceYears ? parseFloat(structured.totalExperienceYears) || 0 : 0);
 
   return {
     name,
@@ -725,15 +746,33 @@ export const deterministicParse = (text: string, fallbackFileName: string): Pars
     dob,
     dateOfBirth: dob,
     ...(maritalStatus ? { maritalStatus } : {}),
+    ...(structured.whatsappNo ? { whatsappNo: structured.whatsappNo } : {}),
+    ...(structured.residentialAddress ? { residentialAddress: structured.residentialAddress } : {}),
+    ...(structured.currentCompanyName ? { currentCompanyName: structured.currentCompanyName } : {}),
+    ...(structured.hrName ? { hrName: structured.hrName } : {}),
+    ...(structured.hrContactNo ? { hrContactNo: structured.hrContactNo } : {}),
+    ...(structured.currentSalary ? { currentSalary: structured.currentSalary } : {}),
+    ...(structured.currentSalaryAmount ? { currentSalaryAmount: structured.currentSalaryAmount } : {}),
+    ...(structured.currentSalaryType ? { currentSalaryType: structured.currentSalaryType } : {}),
+    ...(structured.currentSalaryPeriod ? { currentSalaryPeriod: structured.currentSalaryPeriod } : {}),
+    ...(structured.expectedSalary ? { expectedSalary: structured.expectedSalary } : {}),
+    ...(structured.expectedSalaryAmount ? { expectedSalaryAmount: structured.expectedSalaryAmount } : {}),
+    ...(structured.expectedSalaryType ? { expectedSalaryType: structured.expectedSalaryType } : {}),
+    ...(structured.expectedSalaryPeriod ? { expectedSalaryPeriod: structured.expectedSalaryPeriod } : {}),
+    ...(structured.noticePeriod ? { noticePeriod: structured.noticePeriod } : {}),
+    ...(structured.reference1Name ? { reference1Name: structured.reference1Name } : {}),
+    ...(structured.reference1Mobile ? { reference1Mobile: structured.reference1Mobile } : {}),
+    ...(structured.reference2Name ? { reference2Name: structured.reference2Name } : {}),
+    ...(structured.reference2Mobile ? { reference2Mobile: structured.reference2Mobile } : {}),
     location,
     domain: detectDomainFromText(cleanText),
-    currentTitle: extractCurrentTitle(cleanText, name),
+    currentTitle: structured.currentTitle || extractCurrentTitle(cleanText, name),
     summary,
-    totalExperienceYears: extractExperienceYears(cleanText),
-    skills: sanitizeDomainSkills(extractSkillSignals(cleanText)),
+    totalExperienceYears: expYears,
+    skills,
     experience: [],
     projects: extractProjectsFromText(cleanText),
-    education: extractEducation(cleanText),
+    education,
     certifications: extractSimpleListSection(cleanText, /^(certifications?|courses?)\s*:?$/i),
     languages: extractSimpleListSection(cleanText, /^languages?\s*:?$/i, 6),
     keywords: [],
